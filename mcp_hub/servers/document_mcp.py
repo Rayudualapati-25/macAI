@@ -5,10 +5,13 @@ import csv
 import itertools
 import math
 import os
+import shutil
 import statistics
 import subprocess
 import sys
-from collections import Counter
+import tempfile
+from collections import Counter, defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +19,7 @@ _ROOT = Path(__file__).resolve().parent.parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from core.locks import one_at_a_time
 from mcp_hub.servers.common import find_binary, project_root, safe_resolve
 from memory.semantic import PDF_EXTS, TEXT_EXTS, extract_document_text
 from security.sandbox import confine, own_folders_only
@@ -25,6 +29,8 @@ MAX_READ_CHARS = 20_000
 MAX_CSV_ROWS = 200_000
 MISSING = {"", "nan", "na", "n/a", "null", "none"}
 LATEX_TIMEOUT_SECONDS = 150
+# A document can write into the package cache while it is compiled, so this tool does not use yours.
+LATEX_CACHE = Path.home() / "Library" / "Caches" / "Personal-AI" / "Tectonic"
 
 
 def _base() -> Path:
@@ -81,8 +87,14 @@ def _summarize_column(values: list[str]) -> dict[str, Any]:
 
 def _column_names(header: list[str]) -> list[str]:
     """Every column gets its own name, so that none hides another."""
-    names = [name.strip() or f"column {i + 1}" for i, name in enumerate(header)]
-    return [f"{n} ({names[:i].count(n) + 1})" if n in names[:i] else n for i, n in enumerate(names)]
+    names: dict[str, None] = {}
+    numbers: defaultdict[str, Iterator[int]] = defaultdict(lambda: itertools.count(2))
+    for position, text in enumerate(header, start=1):
+        wanted = name = text.strip() or f"column {position}"
+        while name in names:
+            name = f"{wanted} ({next(numbers[wanted])})"
+        names[name] = None
+    return list(names)
 
 
 def summarize_csv(rel_path: str) -> dict[str, Any]:
@@ -101,21 +113,42 @@ def summarize_csv(rel_path: str) -> dict[str, Any]:
     return {"path": rel_path, "rows": len(kept), "truncated": len(rows) > MAX_CSV_ROWS, "columns": columns}
 
 
+def _package_cache() -> Path:
+    """The tool's own package cache. It starts as a copy of yours, because the first download takes minutes."""
+    yours = Path(os.environ.get("TECTONIC_CACHE_DIR") or Path.home() / "Library" / "Caches" / "Tectonic")
+    LATEX_CACHE.parent.mkdir(parents=True, exist_ok=True)
+    with one_at_a_time(LATEX_CACHE.parent):
+        if yours.is_dir() and not LATEX_CACHE.exists():
+            unfinished = LATEX_CACHE.with_suffix(".part")
+            shutil.rmtree(unfinished, ignore_errors=True)
+            shutil.copytree(yours, unfinished)
+            unfinished.rename(LATEX_CACHE)
+        LATEX_CACHE.mkdir(exist_ok=True)
+    return LATEX_CACHE.resolve()
+
+
 def compile_latex(rel_path: str) -> dict[str, Any]:
     path = safe_resolve(_base(), rel_path, allowed_exts={".tex"}, must_exist=True)
     tectonic = find_binary("tectonic")
     if not tectonic:
         raise RuntimeError("tectonic is not installed (brew install tectonic).")
-    # --untrusted stops LaTeX from running programs, but not from reading any file on the Mac.
-    library = Path.home() / "Library"
-    cache = Path(os.environ.get("TECTONIC_CACHE_DIR") or library / "Caches" / "Tectonic").resolve()
-    rules = own_folders_only(writable=(path.parent, cache), readable=(library / "Fonts",))
-    proc = subprocess.run(
-        confine([tectonic, "--untrusted", "--outdir", str(path.parent), str(path)], *rules),
-        cwd=path.parent, capture_output=True, text=True, errors="replace", timeout=LATEX_TIMEOUT_SECONDS, check=False,
-    )
-    pdf = Path(rel_path).with_suffix(".pdf").as_posix()
-    return {"ok": proc.returncode == 0, "pdf": pdf if proc.returncode == 0 else None, "log": proc.stderr[-4000:]}
+    cache = _package_cache()
+    fonts = Path.home() / "Library" / "Fonts"
+    # --untrusted stops LaTeX from running programs, but not from reading or writing files. It may therefore
+    # only read the document's own folder, and it writes to a temporary one.
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".latex-") as folder:
+        output = Path(folder).resolve()
+        rules = own_folders_only(readable=(path.parent, fonts), writable=(output, cache))
+        proc = subprocess.run(
+            confine([tectonic, "--untrusted", "--outdir", str(output), str(path)], *rules),
+            cwd=path.parent, env={**os.environ, "TECTONIC_CACHE_DIR": str(cache)},
+            capture_output=True, text=True, errors="replace", timeout=LATEX_TIMEOUT_SECONDS, check=False,
+        )
+        made = output / f"{path.stem}.pdf"
+        ok = proc.returncode == 0 and made.is_file()
+        if ok:
+            made.replace(path.with_suffix(".pdf"))
+    return {"ok": ok, "pdf": Path(rel_path).with_suffix(".pdf").as_posix() if ok else None, "log": proc.stderr[-4000:]}
 
 
 def _build_server():

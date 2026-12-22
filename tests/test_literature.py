@@ -72,7 +72,8 @@ class LiteratureTest(unittest.TestCase):
         self.assertIn("## Problems", (self.root / report.rel_path).read_text("utf-8"))
 
     def test_every_style_of_invented_reference_is_noticed(self):
-        for fake in ("[Smith et al., 2023]", "[fake2023net](https://x.test)", "[fake 2023]", "[a2026one; Lee, 2020]", "[12]"):
+        for fake in ("[Smith et al., 2023]", "[fake2023net](https://x.test)", "[fake 2023]", "[a2026one; Lee, 2020]", "[12]",
+                     "[1, 2]", "[1\u20133]", "[4-6]", "[arXiv:2305.11111]", "[Smith et al.]"):
             with self.subTest(fake=fake):
                 report = self.write(f"True [a2026one]. False {fake}.", f"True [a2026one]. False {fake}.")
                 self.assertFalse(report.ok)
@@ -102,10 +103,11 @@ class LiteratureTest(unittest.TestCase):
 
     def test_no_form_of_image_or_link_survives(self):
         for hidden in ("![p][r]\n\n[r]: https://evil.test/x?d=1", "![r]\n\n  [r]: <https://evil.test/x>", "<https://evil.test/x>",
-                       "![a](https://evil.test/(x))", "[![a](https://evil.test/x)](https://evil.test/y)", "see https://evil.test/x"):
+                       "![a](https://evil.test/(x))", "[![a](https://evil.test/x)](https://evil.test/y)", "see https://evil.test/x",
+                       "[go [now]](shortcuts://run?name=X)", "[a [b] c](//evil.test/x)", "- [r]: //evil.test/x", "1. [r]: //evil.test/x"):
             with self.subTest(hidden=hidden):
                 cleaned = without_links(f"Good [a2026one].\n\n{hidden}\n\nEnd.")
-                self.assertNotRegex(cleaned, r"(?<!\\)!\[|https?://|(?<!\\)<")
+                self.assertNotRegex(cleaned, r"(?<!\\)!\[|https?://|(?<!\\)<|\]\(|(?m:^[\s>*+\-\d.)]*\[[^\]]+\]:)")
                 self.assertIn("Good [a2026one].", cleaned)
                 self.assertIn("End.", cleaned)
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import secrets
+import textwrap
 from collections.abc import Callable
 from typing import Any
 
@@ -63,7 +64,8 @@ def _python(expect: dict[str, Any], output: str) -> Outcome:
     answers = [block for block in blocks if "def " in block] or blocks or [output]
     # The final print proves the tests ran, even if the answer tries to exit early.
     proof = secrets.token_hex(8)
-    code = f"{answers[-1]}\n\n{expect['tests']}\nprint({proof!r})\n"
+    answer = textwrap.dedent(answers[-1])  # code inside a list item is indented as a whole
+    code = f"{answer}\n\n{expect['tests']}\nprint({proof!r})\n"
     result = run_python(
         code, work_root=project_root() / "experiments" / "sandbox", timeout_seconds=CODE_TIMEOUT_SECONDS
     )

@@ -3,6 +3,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -100,6 +101,23 @@ class GitServerTest(TempRootCase):
         self.configure("core.worktree", str(other))
         self.assertNotIn("someone else", git_mcp.git_diff("work/demo"))
 
+    def test_a_folder_cannot_pass_for_a_repository_elsewhere(self):
+        private = self.root / "private"
+        self.repo.rename(private)
+        work = self.root / "work"
+        for name in ("file", "shared", "link"):
+            (work / name).mkdir()
+        (work / "file" / ".git").write_text(f"gitdir: {private}/.git\n")
+        (work / "link" / ".git").symlink_to(private / ".git")
+        own = work / "shared" / ".git"
+        own.mkdir()
+        (own / "HEAD").write_text((private / ".git" / "HEAD").read_text())
+        (own / "commondir").write_text(f"{private}/.git\n")
+        for name in ("file", "shared", "link"):
+            for read in (git_mcp.git_diff, git_mcp.git_status, git_mcp.git_log):
+                with self.subTest(name=name, read=read.__name__), self.assertRaises((ValueError, RuntimeError)):
+                    read(f"work/{name}")
+
 
 class DocumentServerTest(TempRootCase):
     def test_reads_in_parts_and_stays_inside_knowledge(self):
@@ -119,6 +137,17 @@ class DocumentServerTest(TempRootCase):
         self.assertEqual(summary["columns"]["acc"]["missing"], 1)
         self.assertEqual(summary["columns"]["model"]["most_common"][0], ["b", 2])
 
+    def test_a_wide_csv_with_equal_names_stays_fast(self):
+        started = time.perf_counter()
+        self.assertEqual(len(set(document_mcp._column_names(["0"] * 30_000))), 30_000)
+        self.assertLess(time.perf_counter() - started, 2)
+
+    def test_every_csv_column_is_listed(self):
+        for header, names in (("a,a,a (2)", ["a", "a (2)", "a (2) (2)"]), ("a,,a (2),a", ["a", "column 2", "a (2)", "a (3)"])):
+            with self.subTest(header=header):
+                (self.root / "knowledge" / "r.csv").write_text(f"{header}\n", encoding="utf-8")
+                self.assertEqual(list(document_mcp.summarize_csv("r.csv")["columns"]), names)
+
     def test_csv_with_gaps_and_repeated_names(self):
         (self.root / "knowledge" / "r.csv").write_text("acc,acc,loss\n1,5,NaN\n3,7,inf\n,9,2\nn/a,9,4\n", encoding="utf-8")
         columns = document_mcp.summarize_csv("r.csv")["columns"]
@@ -126,36 +155,53 @@ class DocumentServerTest(TempRootCase):
         self.assertEqual((columns["acc"]["mean"], columns["acc"]["missing"]), (2.0, 2))
         self.assertEqual((columns["loss"]["mean"], columns["loss"]["missing"], columns["loss"]["infinite"]), (3.0, 1, 1))
 
-    def test_latex_is_compiled_as_untrusted_input(self):
-        (self.root / "knowledge" / "p.tex").write_text("x", encoding="utf-8")
-        done = subprocess.CompletedProcess([], 0, "", "")
-        with patch.object(document_mcp, "find_binary", return_value="/bin/tectonic"), patch.object(
-            document_mcp.subprocess, "run", return_value=done
-        ) as run:
-            document_mcp.compile_latex("p.tex")
-        self.assertIn("--untrusted", run.call_args.args[0])
-
-    @unittest.skipUnless(sys.platform == "darwin", "the sandbox is macOS only")
-    def test_latex_can_read_only_its_own_folder(self):
+    def compile(self, script, *, pdf_is_a_link=False):
+        """Compile knowledge/paper/p.tex with a stand-in for the compiler. Its files are $doc, $out and $yours."""
         folder = self.root / "knowledge" / "paper"
         folder.mkdir()
-        (folder / "p.tex").write_text("x", encoding="utf-8")
-        (folder / "part.tex").write_text("own part\n", encoding="utf-8")
+        for name, text in (("p.tex", "x"), ("part.tex", "own part\n"), ("notes.md", "my notes")):
+            (folder / name).write_text(text, encoding="utf-8")
         (self.root / "secret.txt").write_text("secret\n", encoding="utf-8")
-        # Stands in for the compiler: tries to copy a file from its own folder and one from outside.
-        compiler = folder / "compiler"
-        compiler.write_text(
-            '#!/bin/sh\nread -r a < "$3/part.tex" && echo "$a" > "$3/inside.txt"\n'
-            'read -r b < "$3/../../secret.txt" && echo "$b" > "$3/stolen.txt"\n'
-            f'echo x > "{self.root}/escaped.txt"\n/bin/ls > "$3/started.txt" && echo x > "$3/program_ran.txt"\n',
-            encoding="utf-8",
-        )
+        (self.root / "yours").mkdir()
+        (self.root / "yours" / "package").write_text("yours\n", encoding="utf-8")
+        if pdf_is_a_link:
+            (folder / "p.pdf").symlink_to(self.root / "secret.txt")
+        compiler = folder / "tectonic"
+        compiler.write_text(f'#!/bin/sh\n[ "$1" = --untrusted ] || exit 9\nout="$3" doc="${{4%/*}}" yours="{self.root}/yours"\n{script}\n', encoding="utf-8")
         compiler.chmod(0o755)
-        with patch.object(document_mcp, "find_binary", return_value=str(compiler)):
-            document_mcp.compile_latex("paper/p.tex")
-        self.assertEqual((folder / "inside.txt").read_text(), "own part\n")
-        for forbidden in (folder / "stolen.txt", self.root / "escaped.txt", folder / "program_ran.txt"):
-            self.assertFalse(forbidden.exists(), forbidden.name)
+        with (
+            patch.object(document_mcp, "find_binary", return_value=str(compiler)),
+            patch.object(document_mcp, "LATEX_CACHE", self.root / "cache" / "tool"),
+            patch.dict(os.environ, {"TECTONIC_CACHE_DIR": str(self.root / "yours")}),
+        ):
+            return folder, document_mcp.compile_latex("paper/p.tex")
+
+    @unittest.skipUnless(sys.platform == "darwin", "the sandbox is macOS only")
+    def test_a_latex_file_reaches_only_its_own_folder_and_changes_nothing_in_it(self):
+        folder, result = self.compile("""{
+            read -r line < "$doc/part.tex" && echo "read $line"
+            read -r line < "$TECTONIC_CACHE_DIR/package" && echo "started with $line"
+            echo new > "$TECTONIC_CACHE_DIR/package" && echo "saved a package"
+            read -r line < "$doc/../../secret.txt" && echo "read $line"
+            echo x > "$doc/notes.md" && echo "overwrote notes"
+            echo x > "$yours/package" && echo "changed your cache"
+        } > "$out/p.pdf" 2> /dev/null; exit 0""")
+        self.assertEqual((result["ok"], result["pdf"]), (True, "paper/p.pdf"))
+        self.assertEqual((folder / "p.pdf").read_text(), "read own part\nstarted with yours\nsaved a package\n")
+        self.assertEqual((folder / "notes.md").read_text(), "my notes")
+        self.assertEqual((self.root / "yours" / "package").read_text(), "yours\n")
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["notes.md", "p.pdf", "p.tex", "part.tex", "tectonic"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "the sandbox is macOS only")
+    def test_a_latex_file_cannot_start_programs(self):
+        folder, result = self.compile('/bin/ls > "$out/p.pdf"')
+        self.assertEqual((result["ok"], result["pdf"], (folder / "p.pdf").exists()), (False, None, False))
+
+    @unittest.skipUnless(sys.platform == "darwin", "the sandbox is macOS only")
+    def test_a_link_in_place_of_the_pdf_is_replaced_not_followed(self):
+        folder, _ = self.compile('echo pdf > "$out/p.pdf"', pdf_is_a_link=True)
+        self.assertEqual(((folder / "p.pdf").is_symlink(), (folder / "p.pdf").read_text()), (False, "pdf\n"))
+        self.assertEqual((self.root / "secret.txt").read_text(), "secret\n")
 
 
 class BrowserServerTest(unittest.TestCase):

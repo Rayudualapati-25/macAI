@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 
 from core.errors import NotFoundError
+from core.locks import one_at_a_time
 from core.telemetry import project_root
 
 
@@ -19,6 +20,10 @@ class Deadline:
         return (self.due - today).days
 
 
+def _on_one_line(title: str) -> str:
+    return " ".join(title.split())
+
+
 def _path() -> Path:
     return project_root() / "config" / "deadlines.local.json"
 
@@ -28,7 +33,8 @@ def _load() -> list[Deadline]:
     if not path.is_file():
         return []
     try:
-        return [Deadline(d["title"], date.fromisoformat(d["due"])) for d in json.loads(path.read_text("utf-8"))]
+        rows = json.loads(path.read_text("utf-8"))
+        return [Deadline(_on_one_line(str(row["title"])), date.fromisoformat(row["due"])) for row in rows]
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError(f"{path.name} is damaged: {exc}") from exc
 
@@ -50,20 +56,25 @@ def add_deadline(title: str, due: str, *, today: date | None = None) -> Deadline
         raise ValueError(f"Use YYYY-MM-DD for the date, not '{due}'.") from exc
     if parsed < (today or date.today()):
         raise ValueError(f"{due} is already past.")
-    new = Deadline(" ".join(title.split()), parsed)
-    known = _load()
-    if new not in known:
-        _save([*known, new])
+    new = Deadline(_on_one_line(title), parsed)
+    with one_at_a_time(_path().parent):
+        known = _load()
+        if new not in known:
+            _save([*known, new])
     return new
 
 
 def remove_deadline(title: str, due: str) -> Deadline:
-    wanted = (" ".join(title.split()).casefold(), due)
-    known = _load()
-    found = [d for d in known if (d.title.casefold(), d.due.isoformat()) == wanted]
-    if not found:
-        raise NotFoundError(f"There is no deadline '{title}' on {due}.")
-    _save([d for d in known if d not in found])
+    """Remove one deadline. Capital letters only matter when two titles differ in nothing else."""
+    wanted = _on_one_line(title)
+    with one_at_a_time(_path().parent):
+        known = _load()
+        that_day = [d for d in known if d.due.isoformat() == due]
+        exact = [d for d in that_day if d.title == wanted]
+        found = exact or [d for d in that_day if d.title.casefold() == wanted.casefold()]
+        if not found:
+            raise NotFoundError(f"There is no deadline '{title}' on {due}.")
+        _save([d for d in known if d != found[0]])
     return found[0]
 
 

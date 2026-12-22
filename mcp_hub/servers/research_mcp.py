@@ -40,10 +40,16 @@ def _http_get(url: str, timeout: int = 20) -> str:
         return resp.read().decode("utf-8", errors="replace")
 
 
+# Unicode does not split these letters into a plain letter and an accent.
+PLAIN_LETTERS = str.maketrans(
+    {"\u0142": "l", "\u00f8": "o", "\u0111": "d", "\u00f0": "d", "\u0131": "i", "\u00df": "ss", "\u00e6": "ae", "\u0153": "oe", "\u00fe": "th"}
+)
+
+
 def _key_part(words: str, fallback: str) -> str:
     """Letters and digits a citation key may contain. Accents are dropped, other alphabets use the fallback."""
-    plain = unicodedata.normalize("NFKD", words).encode("ascii", "ignore").decode()
-    return re.sub(r"[^a-z0-9]", "", plain.lower()) or fallback
+    plain = unicodedata.normalize("NFKD", words.lower().translate(PLAIN_LETTERS)).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]", "", plain) or fallback
 
 
 def parse_arxiv_atom(xml_text: str) -> list[dict[str, Any]]:

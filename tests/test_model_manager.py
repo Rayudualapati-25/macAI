@@ -1,3 +1,4 @@
+import http.client
 import io
 import json
 import tempfile
@@ -41,6 +42,30 @@ class ModelManagerTest(unittest.TestCase):
         with patch("urllib.request.urlopen", side_effect=TimeoutError("timed out")):
             with self.assertRaisesRegex(OllamaRequestError, "within 7 seconds"):
                 manager._request_json("/api/chat", {"model": "m"}, timeout=7)
+
+    def test_a_reply_that_is_cut_off_is_explained(self):
+        class CutOff(_FakeHTTPResponse):
+            def read(self, *_args):
+                raise http.client.IncompleteRead(b"{")
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                raise http.client.IncompleteRead(b"{")
+
+        manager = ModelManager(base_url="http://127.0.0.1:11434")
+        with patch("urllib.request.urlopen", side_effect=lambda *a, **k: CutOff()):
+            with self.assertRaisesRegex(OllamaRequestError, "cut off"):
+                manager._request_json("/api/chat", {"model": "m"})
+            with self.assertRaisesRegex(OllamaRequestError, "cut off"):
+                list(manager.chat_stream("m", [{"role": "user", "content": "hi"}]))
+
+    def test_an_error_in_the_middle_of_a_reply_is_not_an_empty_answer(self):
+        lines = b'{"message": {"content": "Hel"}}\n{"error": "out of memory"}\n'
+        with patch("urllib.request.urlopen", return_value=_FakeHTTPResponse(lines)):
+            with self.assertRaisesRegex(OllamaRequestError, "out of memory"):
+                list(ModelManager(base_url="http://127.0.0.1:11434").chat_stream("m", [{"role": "user", "content": "hi"}]))
 
     def test_chat_payload_and_response_parsing(self):
         mgr = ModelManager(base_url="http://127.0.0.1:11434")

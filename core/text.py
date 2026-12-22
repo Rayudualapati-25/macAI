@@ -20,5 +20,5 @@ def without_links(markdown: str) -> str:
         text, found = INLINE_LINK.subn(r"\1", text)
     text = WEB_ADDRESS.sub("(link removed)", text)
     text = re.sub(r"!+(?=\[)", "", text)
-    text = re.sub(r"(?m)^([\s>]*)\[([^\]\n]+)\]:", r"\1\\[\2]:", text)  # "[name]: address" would define a link
+    text = re.sub(r"\](?=[(:])", r"]\\", text)  # no bracket left can start a link, or define one as "[name]: address"
     return re.sub(r"\\*<(?=[a-zA-Z/!?])", r"\\<", text)

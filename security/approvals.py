@@ -37,14 +37,23 @@ class ApprovalRequest:
 
 
 def _spelled_out(char: str) -> str:
-    if char == "\n" or (char.isprintable() and char not in BLANK_LOOKING):
+    if char in "\n\t" or (char.isprintable() and char not in BLANK_LOOKING):
         return char
     return f"\\u{ord(char):04x}" if ord(char) <= 0xFFFF else f"\\U{ord(char):08x}"
 
 
+def _describe_argument(name: str, value: Any) -> str:
+    """One line, or a marked line for each line of a longer text, so that code can be read as code."""
+    label = json.dumps(name, ensure_ascii=False)
+    if isinstance(value, str) and "\n" in value:
+        return "\n".join((f"{label}:", *(f"  | {line}" for line in value.split("\n"))))
+    return f"{label}: {json.dumps(value, ensure_ascii=False, default=str)}"
+
+
 def describe_arguments(arguments: dict[str, Any]) -> str:
     """Show the complete arguments, with invisible and direction-changing characters spelled out."""
-    return "".join(map(_spelled_out, json.dumps(arguments, indent=2, ensure_ascii=False, default=str)))
+    shown = "\n".join(_describe_argument(name, value) for name, value in arguments.items())
+    return "".join(map(_spelled_out, shown)) or "(nothing)"
 
 
 class ApprovalStore:

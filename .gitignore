@@ -15,5 +15,5 @@ knowledge/*
 !knowledge/apple_silicon_ai_notes.md
 experiments/*
 !experiments/.gitkeep
-config/*.local.json
+config/*.local.*
 .env.*

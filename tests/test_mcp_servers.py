@@ -135,6 +135,8 @@ class NativeMCPServersTest(unittest.TestCase):
 
         self.assertEqual(key("Jos\u00e9 M\u00fcller", "\u00c9tude"), "muller2026etude")
         self.assertEqual(key("\u674e\u660e", "\u6df1\u5ea6"), "anon2026paper")
+        self.assertEqual(key("Jan Wo\u0142k", "Stra\u00dfe"), "wolk2026strasse")
+        self.assertEqual(key("A \u00d8deg\u00e6rd", "\u0110i\u1ec1u"), "odegaerd2026dieu")
 
     def test_outside_searches_have_a_limited_size_and_shape(self):
         with patch.object(research_mcp, "_http_get", side_effect=AssertionError("nothing may be sent")):

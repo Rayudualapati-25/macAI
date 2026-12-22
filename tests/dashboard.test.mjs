@@ -61,9 +61,18 @@ test("emphasis, code and links", () => {
     ["**Bold:** and *soft* and _soft_", "<strong>Bold:</strong> and <em>soft</em> and <em>soft</em>"],
     ["***both***, (*in brackets*)", "<strong><em>both</em></strong>, (<em>in brackets</em>)"],
     ["`a*b*c` and \\*plain\\*", "<code>a*b*c</code> and *plain*"],
+    ["``a ` b`` and `open", "<code>a ` b</code> and `open"],
+    ["[key]\\: text, arr[0]\\(x)", "[key]: text, arr[0](x)"],
     ["[Paper](https://arxiv.org/abs/1) [Bad](https://evil.test/x)", "<a>Paper</a> Bad (https://evil.test/x)"],
     ["<img src=x onerror=alert(1)>", "<img src=x onerror=alert(1)>"],
   ]) assert.equal(html(markdown(line)), `<p>${shown}</p>`);
+});
+
+test("addresses with brackets stay whole", () => {
+  const doi = "https://doi.org/10.1016/S0022-2836(05)80360-2";
+  for (const line of [`See ${doi}.`, `(See ${doi})`, `See [the paper](${doi}).`]) {
+    assert.deepEqual(all(markdown(line)).filter((node) => node.tag === "a").map((node) => node.href), [doi]);
+  }
 });
 
 test("tables", () => {
@@ -88,6 +97,7 @@ test("lists", () => {
 test("code blocks", () => {
   assert.equal(html(markdown("````md\n```py\nx\n```\n````\nEnd")), "<pre><code>```py\nx\n```</code></pre><p>End</p>");
   assert.equal(html(markdown("```\ncut off")), "<pre><code>cut off</code></pre>");
+  assert.equal(html(markdown("```x = 1``` is the line.\n\n## Next")), "<p><code>x = 1</code> is the line.</p><h4>Next</h4>");
 });
 
 test("very long or deeply nested text stays fast", () => {
@@ -107,6 +117,15 @@ test("a run can be stopped unless it is a brief that has started", () => {
   const stops = (kind, status) => runDetails({ id: "r", title: "T", kind, status, events: [], result: {}, created_at: "2026-12-22" }, {})
     .some((part) => button(part, "Stop"));
   assert.deepEqual([stops("goal", "running"), stops("brief", "queued"), stops("brief", "running"), stops("goal", "completed")], [true, true, false, false]);
+});
+
+test("no task looks busy once its run has ended", () => {
+  const steps = ["one", "two", "three"].map((id) => ({ id, title: id, agent: "general" }));
+  const events = [["planned", { steps }], ["step_started", { id: "one" }], ["step_finished", { id: "one", ok: true, note: "" }], ["step_started", { id: "two" }]]
+    .map(([kind, data]) => ({ kind, data }));
+  const shown = (status) => runDetails({ id: "r", title: "T", kind: "goal", status, events, result: {}, created_at: "2026-12-22" }, {}).map(text).join(" ");
+  assert.match(shown("running"), /Doneone.*Workingtwo.*Waitingthree/);
+  assert.match(shown("stopped"), /Doneone.*Cut offtwo.*Not startedthree/);
 });
 
 test("a dropdown keeps its choice when it is filled again", () => {

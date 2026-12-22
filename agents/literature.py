@@ -19,6 +19,7 @@ Search = Callable[..., list[Paper]]
 
 MAX_PAPERS = 15
 ABSTRACT_CHARS = 1500
+NUMBERED = re.compile(r"\s*[1-9]\d*(?:\s*[,;\u2013-]\s*[1-9]\d*)*\s*")  # "[12]" or "[1, 3-5]", but not the interval "[0, 1]"
 
 SYSTEM_PROMPT = """You write short literature reviews from paper abstracts.
 Rules:
@@ -49,6 +50,12 @@ def _with_unique_keys(papers: list[Paper]) -> list[Paper]:
     return unique
 
 
+def _looks_like_a_reference(words: str) -> bool:
+    """For example "Lee, 2020", "Smith et al." or "arXiv:2305.11111"."""
+    named_year = re.search(r"[^\W\d_]", words) and re.search(r"(?:19|20)\d{2}", words)
+    return bool(named_year or re.search(r"\bet al\b|\d{4}\.\d{4,5}", words))
+
+
 def _references(text: str, known: set[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """The known papers a text cites, and every other bracket that looks like a reference."""
     keys = re.compile(rf"(?<![\w:-])(?:{'|'.join(map(re.escape, known))})(?![\w:-])")
@@ -57,8 +64,7 @@ def _references(text: str, known: set[str]) -> tuple[tuple[str, ...], tuple[str,
     for group in re.findall(r"\[([^\[\]]+)\]", text):
         cited |= set(keys.findall(group))
         rest = keys.sub(" ", group).strip(" ,;")
-        named_year = re.search(r"[^\W\d_]", rest) and re.search(r"(?:19|20)\d{2}", rest)  # "Smith et al., 2023"
-        if named_year or group.strip().isdigit():
+        if _looks_like_a_reference(rest) or NUMBERED.fullmatch(group):
             unknown.add(rest)
     return tuple(sorted(cited)), tuple(sorted(unknown))
 

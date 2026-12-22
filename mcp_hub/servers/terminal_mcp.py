@@ -46,7 +46,7 @@ def terminal_run(command_name: str, timeout_seconds: int = 15) -> dict[str, Any]
         return {"ok": False, "command_name": command_name, "error": f"Binary '{binary}' not found."}
     timeout = max(1, min(int(timeout_seconds), 30))
     proc = subprocess.run(
-        git_command(*fixed_args) if binary == "git" else [resolved, *fixed_args],
+        git_command(project_root(), *fixed_args) if binary == "git" else [resolved, *fixed_args],
         cwd=str(project_root()),
         capture_output=True,
         text=True,

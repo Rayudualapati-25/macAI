@@ -22,6 +22,7 @@ const STATUS = {
   interrupted: ["Interrupted by a restart", "warning"],
 };
 const TASK = { waiting: ["Waiting", "idle"], working: ["Working", "busy"], done: ["Done", "good"], failed: ["Failed", "bad"] };
+const ENDED_TASK = { ...TASK, waiting: ["Not started", "idle"], working: ["Cut off", "idle"] };
 
 const badge = ([text, tone]) => el("span", { className: `badge ${tone}`, textContent: text });
 export const statusBadge = (run) => badge(run.stopping ? ["Stopping", "busy"] : STATUS[run.status]);
@@ -44,9 +45,9 @@ export function readTasks(events) {
   return tasks;
 }
 
-function taskItem(task) {
+function taskItem(task, labels) {
   return el("li", {},
-    el("div", { className: "task" }, badge(TASK[task.state]), el("span", { textContent: task.title }),
+    el("div", { className: "task" }, badge(labels[task.state]), el("span", { textContent: task.title }),
       el("span", { className: "hint", textContent: `${task.agent} agent` })),
     task.tools.length ? el("p", { className: "hint", textContent: `Used ${task.tools.join(", ")}` }) : null,
     task.note ? el("p", { className: "note", textContent: task.note }) : null);
@@ -70,7 +71,7 @@ export function runDetails(run, { stop }) {
     el("p", { className: "hint" }, statusBadge(run), ` Started ${when(run.created_at)}${took}`),
     run.stopping ? el("p", { className: "hint", textContent: "It stops when the model finishes its current reply." }) : null,
     progress ? el("p", { textContent: progress }) : null,
-    tasks.length ? el("ol", { className: "tasks" }, ...tasks.map(taskItem)) : null,
+    tasks.length ? el("ol", { className: "tasks" }, ...tasks.map((task) => taskItem(task, isOpen(run) ? TASK : ENDED_TASK))) : null,
     run.error ? el("p", { className: "note", textContent: run.error }) : null,
     run.result.text ? el("div", { className: "text" }, markdown(run.result.text)) : null,
     run.result.files ? el("p", { className: "hint", textContent: `Saved as ${run.result.files.join(" and ")}` }) : null,

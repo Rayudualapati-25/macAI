@@ -90,6 +90,9 @@ PLANNER_SYSTEM_PROMPT = (
 
 
 def _as_list(value: Any) -> list[Any]:
+    """Models sometimes write a single text where a list was asked for."""
+    if isinstance(value, str):
+        return [value]
     return value if isinstance(value, list) else []
 
 

@@ -7,14 +7,15 @@ import { el } from "./dom.js";
 const SAFE_LINK = /^https:\/\/(?:www\.)?(?:arxiv\.org|doi\.org)\//;
 // Bold and italics only count around whole words, so that names like __init__.py, paths like src/*
 // and formulas keep every character. The length limits keep very long lines fast.
+const ADDRESS_PART = String.raw`(?:[^\s()<>]|\([^\s()<>]*\))`; // DOIs may contain a pair of brackets
 const INLINE = new RegExp(
   [
-    String.raw`\\(?<escaped>[\\\x60*_{}\[\]()#+\-.!<>|])`,
-    String.raw`\x60(?<code>[^\x60]{1,1000})\x60`,
+    String.raw`\\(?<escaped>[\\\x60*_{}\[\]()#+\-.!<>|:])`,
+    String.raw`(?<!\x60)(?<ticks>\x60{1,3})(?!\x60)(?<code>.{1,1000}?)(?<!\x60)\k<ticks>(?!\x60)`,
     String.raw`(?<![\w*])\*\*(?!\s)(?<strong>.{1,500}?)(?<!\s)\*\*(?![\w*])`,
     String.raw`(?<![^\s("'\[“‘—–*])(?<mark>[*_])(?![*_\s])(?<emphasis>.{0,500}?[^\s*_])\k<mark>(?![\w*_])`,
-    String.raw`\[(?<label>(?:\\.|[^\]\\]){1,500})\]\((?<url>https?:\/\/[^\s)]{1,2000})\)`,
-    String.raw`(?<address>https:\/\/(?:arxiv|doi)\.org\/[^\s)<>]*[^\s)<>.,;])`,
+    String.raw`\[(?<label>(?:\\.|[^\]\\]){1,500})\]\((?<url>https?:\/\/${ADDRESS_PART}{1,2000})\)`,
+    String.raw`(?<address>https:\/\/(?:arxiv|doi)\.org\/${ADDRESS_PART}{0,2000}(?<![.,;:]))`,
   ].join("|"), "g");
 
 function link(label, url) {
@@ -41,7 +42,7 @@ function inline(text) {
   return [...parts, text.slice(end)].filter((part) => part !== "");
 }
 
-const FENCE = /^\s*(`{3,})/;
+const FENCE = /^\s*(`{3,})[^`]*$/;
 const HEADING = /^\s*(#{1,6})\s+(.*)$/;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 const MARKER = /^\s*(?:[-*+]|(\d{1,9})[.)])\s+/;

@@ -195,10 +195,11 @@ class AgentLoopTest(unittest.TestCase):
         saved = json.loads(Path(report.trace_path).read_text(encoding="utf-8"))
         self.assertEqual(saved["status"], "completed")
 
-    def _run_engine(self, replies, *, memory=None, **options):
+    def _run_engine(self, replies, *, memory=None, max_step_retries=0, **options):
         with patch.dict("os.environ", {"PERSONAL_AI_ROOT": str(self.root)}):
             with patch.object(self.router, "complete", side_effect=replies):
-                return AgentEngine(router=self.router, memory=memory).run("Do it", max_step_retries=0, **options)
+                engine = AgentEngine(router=self.router, memory=memory)
+                return engine.run("Do it", max_step_retries=max_step_retries, **options)
 
     def test_a_failed_run_says_why_and_keeps_the_rejected_text(self):
         rejected = json.dumps({"passed": False, "score": 0.1, "issues": [], "feedback": "It was not\nsaved."})
@@ -223,17 +224,26 @@ class AgentLoopTest(unittest.TestCase):
         self.assertTrue(Path(report.trace_path).is_file())
 
     def test_a_check_that_cannot_run_does_not_repeat_the_step(self):
-        with patch.dict("os.environ", {"PERSONAL_AI_ROOT": str(self.root)}):
-            with patch.object(self.router, "complete", side_effect=[_plan("Send"), reply("sent"), RuntimeError("gone")]):
-                report = AgentEngine(router=self.router).run("Do it", max_step_retries=3)
+        report = self._run_engine([_plan("Send"), reply("sent"), RuntimeError("gone")], max_step_retries=3)
         self.assertEqual(report.step_records[0].attempts, 1)
 
+    def test_a_draft_is_kept_when_the_second_try_gives_nothing(self):
+        rejected = json.dumps({"passed": False, "feedback": "Too short."})
+        for second in (RuntimeError("model gone"), reply("")):
+            with self.subTest(second=second):
+                report = self._run_engine([_plan("Write it"), reply("My draft."), reply(rejected), second], max_step_retries=1)
+                self.assertEqual((report.status, report.step_records[0].attempts), ("failed", 2))
+                for text in ("My draft.", "Too short."):
+                    self.assertIn(text, report.final_answer)
+
     def test_step_results_are_kept_when_they_cannot_be_combined(self):
-        replies = [_plan("First", "Second"), reply("one"), reply("two"), RuntimeError("model gone")]
-        report = self._run_engine(replies, use_llm_verify=False)
-        self.assertEqual(report.status, "partial")
-        for text in ("one", "two", "model gone"):
-            self.assertIn(text, report.final_answer)
+        for summary, reason in ((RuntimeError("model gone"), "model gone"), (reply(" "), "empty")):
+            with self.subTest(reason=reason):
+                replies = [_plan("First", "Second"), reply("one"), reply("two"), summary]
+                report = self._run_engine(replies, use_llm_verify=False)
+                self.assertEqual(report.status, "partial")
+                for text in ("one", "two", reason):
+                    self.assertIn(text, report.final_answer)
 
     def test_a_rejected_whole_answer_says_why(self):
         rejected = json.dumps({"passed": False, "feedback": "The total is missing."})

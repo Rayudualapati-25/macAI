@@ -8,6 +8,7 @@ unified-memory lifecycle management (warmup & unload).
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
 import re
@@ -19,6 +20,8 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from core.telemetry import project_root
+
+CUT_OFF = (http.client.HTTPException, json.JSONDecodeError, UnicodeDecodeError)
 
 
 def load_config(config_path: Path | None = None) -> dict[str, Any]:
@@ -174,6 +177,8 @@ class ModelManager:
                 return json.loads(resp.read().decode("utf-8"))
         except TimeoutError as exc:
             raise OllamaRequestError(f"The model did not answer within {timeout or self.timeout} seconds.") from exc
+        except CUT_OFF as exc:
+            raise OllamaRequestError(f"Ollama's reply was cut off or unreadable: {exc!r}") from exc
         except (OSError, urllib.error.URLError) as exc:
             raise OllamaUnavailableError(
                 f"Cannot reach local Ollama at {self.base_url} ({exc}). Start it with `ollama serve`."
@@ -337,6 +342,8 @@ class ModelManager:
                     if not line:
                         continue
                     event = json.loads(line)
+                    if event.get("error"):
+                        raise OllamaRequestError(f"Ollama stopped with an error: {event['error']}")
                     msg = event.get("message") or {}
                     delta = msg.get("content") or ""
                     t_delta = msg.get("thinking") or ""
@@ -354,6 +361,8 @@ class ModelManager:
                     yield StreamChunk(delta=delta, thinking_delta=t_delta, done=False)
         except TimeoutError as exc:
             raise OllamaRequestError(f"The model sent nothing for {self.timeout} seconds.") from exc
+        except CUT_OFF as exc:
+            raise OllamaRequestError(f"Ollama's reply was cut off or unreadable: {exc!r}") from exc
         except (OSError, urllib.error.URLError) as exc:
             raise OllamaUnavailableError(
                 f"Streaming from Ollama at {self.base_url} failed ({exc})."

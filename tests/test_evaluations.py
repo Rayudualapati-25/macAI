@@ -46,6 +46,12 @@ class ChecksTest(unittest.TestCase):
             passed, detail = check_output({"type": "python", "tests": "assert add(2, 3) == 5"}, answer)
         self.assertTrue(passed, detail)
 
+    def test_code_inside_a_list_item_counts(self):
+        answer = "1. Here it is:\n   ```python\n   def add(a, b):\n       return a + b\n   ```\n2. Done"
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"PERSONAL_AI_ROOT": tmp}):
+            passed, detail = check_output({"type": "python", "tests": "assert add(2, 3) == 5"}, answer)
+        self.assertTrue(passed, detail)
+
     def test_unknown_check_is_an_error(self):
         with self.assertRaises(ValueError):
             check_output({"type": "vibes"}, "x")

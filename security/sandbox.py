@@ -58,19 +58,9 @@ def confine(command: list[str], *rules: str) -> list[str]:
     return [str(SANDBOX_EXEC), "-p", "\n".join(("(version 1)", *rules)), *command]
 
 
-# For a program that only has to look at files. It cannot start others, whatever a file tells it to do.
-READ_ONLY = (
-    "(allow default)",
-    "(deny process-fork)",
-    "(deny network*)",
-    "(deny file-write*)",
-    '(allow file-write-data (literal "/dev/null"))',
-)
-
-
-def own_folders_only(writable: tuple[Path, ...], readable: tuple[Path, ...] = ()) -> tuple[str, ...]:
-    """For a program that may use these folders, system files and installed software, and nothing else."""
-    read: tuple[Path | str, ...] = (*SYSTEM_READ_PATHS, *SOFTWARE_READ_PATHS, *writable, *readable)
+def own_folders_only(*, readable: tuple[Path, ...], writable: tuple[Path, ...] = ()) -> tuple[str, ...]:
+    """For a program that may use these folders, system files and installed software, and start nothing else."""
+    read: tuple[Path | str, ...] = (*SYSTEM_READ_PATHS, *SOFTWARE_READ_PATHS, *readable, *writable)
     return (
         "(allow default)",
         "(deny process-fork)",

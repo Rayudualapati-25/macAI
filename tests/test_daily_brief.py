@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -188,6 +189,23 @@ class DeadlinesTest(TempRootCase):
         for title, due in (("Paper due", "2026-12-24"), ("Other", "2026-12-25"), ("Other", "someday")):
             with self.subTest(title=title, due=due), self.assertRaises(NotFoundError):
                 remove_deadline(title, due)
+
+    def test_the_exact_title_is_removed_first(self):
+        for title in ("Exam", "exam"):
+            add_deadline(title, "2026-12-24", today=TODAY)
+        self.assertEqual(remove_deadline("exam", "2026-12-24").title, "exam")
+        self.assertEqual([d.title for d in upcoming_deadlines(TODAY, 21)], ["Exam"])
+
+    def test_a_title_typed_into_the_file_can_be_removed(self):
+        path = self.root / "config" / "deadlines.local.json"
+        path.write_text('[{"title": "Thesis  draft ", "due": "2026-12-24"}]', encoding="utf-8")
+        remove_deadline("Thesis draft", "2026-12-24")
+        self.assertEqual(upcoming_deadlines(TODAY, 21), [])
+
+    def test_changes_at_the_same_time_are_all_kept(self):
+        with ThreadPoolExecutor(20) as pool:
+            list(pool.map(lambda n: add_deadline(f"Deadline {n}", "2026-12-24", today=TODAY), range(20)))
+        self.assertEqual(len(upcoming_deadlines(TODAY, 21)), 20)
 
     def test_from_the_terminal(self):
         with redirect_stdout(io.StringIO()) as shown:

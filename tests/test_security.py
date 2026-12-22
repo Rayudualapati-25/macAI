@@ -85,7 +85,7 @@ class SandboxTest(unittest.TestCase):
 class PublishingTest(unittest.TestCase):
     def test_personal_files_are_never_offered_to_git(self):
         personal = ("knowledge/idea.md", "knowledge/notes/a.md", "knowledge/deep/b.csv", "experiments/try.py",
-                    "config/daily_brief.local.json", "monitoring/security.db", "monitoring/dashboard.lock", "monitoring/runs/x.json",
+                    "config/daily_brief.local.json", "config/deadlines.local.tmp", "monitoring/security.db", "monitoring/dashboard.lock", "monitoring/runs/x.json",
                     "memory/persistent.db", ".env")
         listed = subprocess.run(
             ["git", "check-ignore", "--no-index", *personal], cwd=project_root(), capture_output=True, text=True, check=False
@@ -134,6 +134,18 @@ class ApprovalStoreTest(StoreCase):
         self.assertTrue(text.isascii(), ascii(text))
         self.assertIn("\\U000e0101", text)
         self.assertIn("caf\u00e9 \u0928\u092e\u0938\u094d\u0924\u0947 \U0001f600", describe_arguments({"x": "caf\u00e9 \u0928\u092e\u0938\u094d\u0924\u0947 \U0001f600"}))
+
+    def test_long_text_is_shown_line_by_line(self):
+        text = describe_arguments({"rel_path": "a.py", "content": 'def f():\n\tprint("a\\n")\n', "overwrite": True})
+        self.assertEqual(text, '"rel_path": "a.py"\n"content":\n  | def f():\n  | \tprint("a\\n")\n  | \n"overwrite": true')
+        self.assertEqual(describe_arguments({}), "(nothing)")
+
+    def test_text_cannot_pass_for_another_argument(self):
+        # Every line that starts a new argument begins with a quote. Lines from inside a text never do.
+        shown = describe_arguments({"content": 'x\n"overwrite": false\r"rel_path": "b"', 'a"\n"rel_path': "c", "list": ["x\ny"]})
+        starts = [line.split(":")[0] for line in shown.split("\n") if not line.startswith("  | ")]
+        self.assertEqual(starts, ['"content"', '"a\\"\\n\\"rel_path"', '"list"'])
+        self.assertNotIn("\r", shown)
 
     def test_arguments_are_never_shortened(self):
         self.assertIn("END", describe_arguments({"content": "x" * 50_000 + "END"}))

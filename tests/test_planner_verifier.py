@@ -87,6 +87,12 @@ class PlannerAndVerifierTest(unittest.TestCase):
             plan = self.planner.create_plan("Explain KV cache")
         self.assertEqual((plan.steps[0].depends_on, plan.steps[0].suggested_tools, plan.assumptions), ([], [], []))
 
+    def test_planner_understands_a_single_text_in_place_of_a_list(self):
+        raw = json.dumps({"assumptions": "None", "steps": [{"id": "s1", "title": "A"}, {"id": "s2", "title": "B", "depends_on": "s1"}]})
+        with patch.object(self.router, "complete", return_value=_routed(raw)):
+            plan = self.planner.create_plan("Explain KV cache")
+        self.assertEqual((plan.steps[1].depends_on, plan.assumptions), (["s1"], ["None"]))
+
     def test_verifier_accepts_only_a_clear_yes(self):
         answers = {
             '{"passed": true, "score": "high"}': True,

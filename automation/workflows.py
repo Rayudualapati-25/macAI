@@ -92,7 +92,7 @@ def workflow_hardware_guard(params: dict[str, Any] | None = None) -> WorkflowRes
     except OllamaUnavailableError:
         ollama_online = False
     except OllamaRequestError as exc:
-        problem = f" A model could not be unloaded: {exc}"
+        problem = f" Ollama did not do what was asked: {exc}"
 
     if unloaded:
         summary = f"High memory pressure ({hw.estimated_available_memory_gb} GB avail); unloaded {unloaded}."

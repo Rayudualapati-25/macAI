@@ -198,6 +198,14 @@ class AutomationPhase5Test(unittest.TestCase):
         self.assertIn("not found", guard.summary)
         self.assertNotIn("healthy", guard.summary)
 
+    def test_the_hardware_guard_names_the_real_problem(self):
+        slow = OllamaRequestError("The model did not answer within 5 seconds.")
+        with patch("core.model_manager.ModelManager.running_models", side_effect=slow):
+            guard = workflow_hardware_guard({})
+        self.assertFalse(guard.ok)
+        self.assertIn("did not answer within 5 seconds", guard.summary)
+        self.assertNotIn("unloaded", guard.summary)
+
     def test_cli_automate_workflows_and_hardware_guard(self):
         self.assertGreaterEqual(len(list_workflows()), 5)
         buf = io.StringIO()

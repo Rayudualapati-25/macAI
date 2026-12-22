@@ -14,9 +14,8 @@ import operator
 import statistics
 import sys
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Callable
 
 from core.model_router import Completer, TaskRequest
@@ -614,56 +613,19 @@ class AgentEngine:
             if verbose:
                 print(f"[Execute] {step.id}: {step.title}", file=sys.stderr)
             self.on_event("step_started", {"id": step.id})
-            feedback = ""
-            attempts = 0
-            step_res: StepResult | None = None
-            verif: VerificationReport | None = None
-
-            for attempt in range(1, max_step_retries + 2):
-                attempts = attempt
-                step_res = self.executor.execute_step(
-                    step,
-                    goal=goal,
-                    prior_outputs=prior_outputs,
-                    memory_context=memory_context,
-                    revision_feedback=feedback,
-                    force_tier=force_tier,
-                    explicit_model=explicit_model,
-                    verbose=verbose,
-                )
-                trace_dicts = [t.to_dict() for t in step_res.tool_traces]
-                verif = self._review(
-                    goal=goal,
-                    instruction=step.instruction,
-                    output=step_res.output,
-                    verification_hint=step.verification_hint,
-                    status=step_res.status,
-                    error=step_res.error,
-                    tool_traces=trace_dicts,
-                    use_llm_review=use_llm_verify,
-                    force_tier=force_tier,
-                    explicit_model=explicit_model,
-                )
-                if verif.passed:
-                    step.status = "completed"
-                    break
-                if verif.verdict == NOT_CHECKED:
-                    break  # nothing says the work is wrong, and repeating it could repeat its actions
-                feedback = verif.feedback
-                if verbose:
-                    print(f"  [Verify retry {attempt}] {step.id} needs revision: {feedback}", file=sys.stderr)
-
-            assert step_res is not None and verif is not None
-            if not verif.passed:
-                step.status = "failed"
-            else:
-                prior_outputs[step.id] = step_res.output
-            self.on_event(
-                "step_finished",
-                {"id": step.id, "ok": verif.passed, "note": "" if verif.passed else (step_res.error or verif.feedback)},
+            record = self._work_on(
+                step, tries=max_step_retries + 1, use_llm_review=use_llm_verify,
+                goal=goal, prior_outputs=prior_outputs, memory_context=memory_context,
+                force_tier=force_tier, explicit_model=explicit_model, verbose=verbose,
             )
-            all_traces.extend(t.to_dict() for t in step_res.tool_traces)
-            records.append(StepExecutionRecord(step=step, attempts=attempts, result=step_res, verification=verif))
+            passed = record.verification.passed
+            step.status = "completed" if passed else "failed"
+            if passed:
+                prior_outputs[step.id] = record.result.output
+            note = "" if passed else (record.result.error or record.verification.feedback)
+            self.on_event("step_finished", {"id": step.id, "ok": passed, "note": note})
+            all_traces.extend(t.to_dict() for t in record.result.tool_traces)
+            records.append(record)
 
         # Synthesize final answer if multiple steps succeeded, else reuse single step output
         completed_records = [r for r in records if r.verification.passed]
@@ -728,6 +690,38 @@ class AgentEngine:
                 print(f"Warning: this run was not saved to memory: {error}", file=sys.stderr)
         return report
 
+    def _work_on(
+        self, step: PlanStep, *, tries: int, use_llm_review: bool, goal: str, prior_outputs: dict[str, str],
+        memory_context: str, force_tier: str | None, explicit_model: str | None, verbose: bool,
+    ) -> StepExecutionRecord:
+        """Do one step and check it. Repeat it while the check finds something to correct."""
+        kept: StepResult | None = None
+        check = _not_checked("")
+        attempt = 0
+        for attempt in range(1, tries + 1):
+            result = self.executor.execute_step(
+                step, goal=goal, prior_outputs=prior_outputs, memory_context=memory_context,
+                revision_feedback=check.feedback, force_tier=force_tier, explicit_model=explicit_model, verbose=verbose,
+            )
+            all_tool_calls = [*(kept.tool_traces if kept else []), *result.tool_traces]
+            if kept and kept.output.strip() and not result.output.strip():
+                kept = replace(kept, tool_traces=all_tool_calls)
+                reason = result.error or "the model wrote nothing"
+                check = replace(check, feedback=f"{check.feedback} Another try gave no new text: {reason}")
+                break
+            kept = replace(result, tool_traces=all_tool_calls)
+            check = self._review(
+                goal=goal, instruction=step.instruction, output=result.output, verification_hint=step.verification_hint,
+                status=result.status, error=result.error, tool_traces=[t.to_dict() for t in result.tool_traces],
+                use_llm_review=use_llm_review, force_tier=force_tier, explicit_model=explicit_model,
+            )
+            if check.passed or check.verdict == NOT_CHECKED:
+                break  # without a check, nothing says the work is wrong, and repeating it could repeat its actions
+            if verbose:
+                print(f"  [Verify retry {attempt}] {step.id} needs revision: {check.feedback}", file=sys.stderr)
+        assert kept is not None
+        return StepExecutionRecord(step=step, attempts=attempt, result=kept, verification=check)
+
     def _review(self, **request: Any) -> VerificationReport:
         """A check that cannot run must not throw away finished work."""
         try:
@@ -751,8 +745,11 @@ class AgentEngine:
                     explicit_model=explicit_model,
                 )
             ).result.content
+            problem = "" if answer.strip() else "the summary was empty"
         except (RuntimeError, ValueError, OSError) as error:
-            return bundle, _not_checked(f"The results above could not be combined into one text: {error}")
+            answer, problem = "", str(error)
+        if problem:
+            return bundle, _not_checked(f"The results above could not be combined into one text: {problem}")
         return answer, self._review(
             goal=goal,
             instruction=goal,
