@@ -1,3 +1,4 @@
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -117,6 +118,16 @@ class NativeMCPServersTest(unittest.TestCase):
                 self.assertEqual(note["rel_path"], "knowledge/notes/moe-unified.md")
                 saved = (Path(tmp) / note["rel_path"]).read_text(encoding="utf-8")
                 self.assertIn("Lower latency", saved)
+
+    @unittest.skipUnless(sys.platform == "darwin", "needs osascript")
+    def test_notification_text_is_never_run_as_a_script(self):
+        # The same call without the banner, so running the tests does not disturb anyone.
+        silent = "on run argv\nreturn item 1 of argv\nend run"
+        with tempfile.TemporaryDirectory() as tmp, patch.object(macos_mcp, "NOTIFY_SCRIPT", silent):
+            marker = Path(tmp) / "ran"
+            result = macos_mcp.macos_notify("-e", f'property x : (do shell script "touch {marker}")')
+            self.assertFalse(marker.exists())
+        self.assertTrue(result["ok"], result)
 
     def test_macos_mcp_status_and_allowlists(self):
         status = macos_mcp.macos_system_status()

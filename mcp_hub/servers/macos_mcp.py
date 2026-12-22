@@ -15,6 +15,9 @@ from core.telemetry import capture_hardware_snapshot
 from mcp_hub.servers.common import find_binary, project_root
 
 
+NOTIFY_SCRIPT = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
+
+
 def load_macos_allowlist() -> dict[str, list[str]]:
     cfg_path = project_root() / "config" / "approved_macos.json"
     if not cfg_path.is_file():
@@ -49,9 +52,9 @@ def macos_notify(title: str, message: str) -> dict[str, Any]:
     osascript = find_binary("osascript")
     if not osascript:
         return {"ok": False, "error": "osascript binary not found."}
-    script = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
     proc = subprocess.run(
-        [osascript, "-e", script, title[:120], message[:240]],
+        # Without "--", a title of "-e" would make osascript run the message as a script.
+        [osascript, "-e", NOTIFY_SCRIPT, "--", title[:120], message[:240]],
         capture_output=True,
         text=True,
         timeout=10,
@@ -126,7 +129,7 @@ def macos_clipboard_read(max_chars: int = 8000) -> dict[str, Any]:
 def _build_server():
     from mcp.server.fastmcp import FastMCP
 
-    mcp = FastMCP("macos_mcp")
+    mcp = FastMCP("macos_mcp", log_level="WARNING")
 
     @mcp.tool()
     def get_system_status() -> dict[str, Any]:
