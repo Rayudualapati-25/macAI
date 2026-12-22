@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import ssl
 import subprocess
 import sys
 import urllib.parse
@@ -15,15 +16,24 @@ _ROOT = Path(__file__).resolve().parent.parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+import certifi
+
 from mcp_hub.servers.common import find_binary, project_root, safe_resolve, slugify, utc_now
 
 ARXIV_NS = {"atom": "http://www.w3.org/2005/Atom"}
+ARXIV_FIELD = re.compile(r"\b(?:ti|au|abs|co|jr|cat|rn|id|all):")
+ARXIV_STOPWORDS = {"a", "an", "and", "for", "in", "of", "on", "or", "the", "to", "with"}
 USER_AGENT = "Personal-AI-ResearchMCP/1.0 (+localhost)"
+
+
+def _tls_context() -> ssl.SSLContext:
+    """python.org builds of Python ship without CA certificates, so use certifi's."""
+    return ssl.create_default_context(cafile=certifi.where())
 
 
 def _http_get(url: str, timeout: int = 20) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.urlopen(req, timeout=timeout, context=_tls_context()) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
 
@@ -67,14 +77,25 @@ def parse_arxiv_atom(xml_text: str) -> list[dict[str, Any]]:
     return papers
 
 
-def research_search_arxiv(query: str, max_results: int = 5, sort_by: str = "relevance") -> list[dict[str, Any]]:
-    if not query or not query.strip():
+def build_arxiv_query(query: str) -> str:
+    """Require every plain word to match; pass arXiv field syntax (ti:, abs:, cat:) through."""
+    clean = query.strip()
+    if not clean:
         raise ValueError("arXiv query must be non-empty.")
+    if ARXIV_FIELD.search(clean):
+        return clean
+    words = [w for w in re.findall(r"[\w-]+", clean) if w.lower() not in ARXIV_STOPWORDS]
+    if not words:
+        raise ValueError("arXiv query needs at least one meaningful word.")
+    return " AND ".join(f"all:{w}" for w in words)
+
+
+def research_search_arxiv(query: str, max_results: int = 5, sort_by: str = "relevance") -> list[dict[str, Any]]:
     max_results = max(1, min(int(max_results), 15))
     sort_map = {"relevance": "relevance", "recent": "submittedDate", "updated": "lastUpdatedDate"}
     params = urllib.parse.urlencode(
         {
-            "search_query": f"all:{query.strip()}",
+            "search_query": build_arxiv_query(query),
             "start": 0,
             "max_results": max_results,
             "sortBy": sort_map.get(sort_by, "relevance"),

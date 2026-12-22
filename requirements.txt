@@ -3,5 +3,6 @@
 #   Phase 3  : Official MCP Python SDK
 #   Phase 4  : NumPy for local SQLite + NumPy vector memory
 #   Phase 8  : FastAPI + Uvicorn (added in Phase 8)
+certifi>=2024.7.4
 mcp>=1.20,<2
 numpy>=2.0

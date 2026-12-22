@@ -15,6 +15,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from automation.daily_brief.deadlines import add_deadline
 from automation.scheduler import TaskScheduler
 from automation.workflows import create_knowledge_watcher, execute_workflow, list_workflows
 from core.executor import AgentEngine, ExecutionBudget, create_builtin_dispatcher
@@ -190,6 +191,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_mhyp.add_argument("--confidence", type=float, default=0.5)
     p_mep = mem_sub.add_parser("episodes", help="Show recent episodic memory entries")
     p_mep.add_argument("--limit", type=int, default=10)
+
+    p_brief = sub.add_parser("brief", help="Write and print today's brief, or add a deadline to it")
+    p_brief.add_argument("--no-llm", action="store_true", help="Skip the local AI summary")
+    p_brief.add_argument("--add-deadline", nargs=2, metavar=("TITLE", "YYYY-MM-DD"))
 
     p_auto = sub.add_parser("automate", help="Phase 5 macOS workflows, filesystem watcher, and launchd scheduler")
     auto_sub = p_auto.add_subparsers(dest="auto_cmd", required=True)
@@ -416,6 +421,14 @@ def main(argv: list[str] | None = None) -> int:
             elif args.mem_cmd == "episodes":
                 print(json.dumps(mem_engine.episodic.recent(limit=args.limit), indent=2))
             return 0
+        if args.cmd == "brief":
+            if args.add_deadline:
+                deadline = add_deadline(*args.add_deadline)
+                print(f"Added: {deadline.title}, due {deadline.due}")
+                return 0
+            brief = execute_workflow("daily_brief", {"skip_llm": args.no_llm})
+            print((project_root() / brief.data["rel_path"]).read_text(encoding="utf-8"))
+            return 0 if brief.ok else 1
         if args.cmd == "automate":
             if args.auto_cmd == "workflows":
                 print(json.dumps(list_workflows(), indent=2))

@@ -1,0 +1,9 @@
+{
+  "topics": [
+    {"name": "Local LLM inference", "query": "abs:\"LLM inference\" AND (abs:\"on-device\" OR abs:\"Apple Silicon\" OR abs:\"consumer hardware\")"}
+  ],
+  "project_dirs": [],
+  "papers_per_topic": 3,
+  "max_paper_age_days": 14,
+  "deadline_window_days": 21
+}

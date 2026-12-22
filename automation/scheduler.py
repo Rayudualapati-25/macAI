@@ -193,12 +193,12 @@ class TaskScheduler:
             ),
             dict(
                 job_id="morning_research_brief",
-                workflow="daily_research_brief",
+                workflow="daily_brief",
                 trigger_type="calendar",
                 trigger_config={"hour": 8, "minute": 0},
-                params={"max_papers": 4, "notify": True},
-                skip_under_memory_pressure=True,
-                description="Daily 08:00 AM: collect recent arXiv papers on your focus topic and save a digest note.",
+                params={"notify": True},
+                skip_under_memory_pressure=False,
+                description="Daily 08:00: deadlines, project activity and new papers in one note.",
             ),
         ]
         return [self.upsert_job(**spec) for spec in defaults]

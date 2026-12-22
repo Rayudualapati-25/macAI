@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable
 
+from automation.daily_brief.runner import run_daily_brief, summarize_with_local_model
 from automation.events import EventRule, FileEvent, FileEventWatcher
 from core.executor import AgentEngine, create_builtin_dispatcher
 from core.model_manager import ModelManager, OllamaUnavailableError
@@ -118,7 +119,7 @@ def workflow_daily_research_brief(params: dict[str, Any] | None = None) -> Workf
     topic = str(opts.get("topic") or "").strip()
     if not topic:
         facts = mem.persistent.list_facts(category="research_interest")
-        topic = facts[0]["value"] if facts else "Apple Silicon local LLM inference and agentic systems"
+        topic = facts[0]["value"] if facts else "local LLM inference"
 
     max_papers = int(opts.get("max_papers", 4))
     skip_llm = bool(opts.get("skip_llm", False))
@@ -169,6 +170,18 @@ def workflow_daily_research_brief(params: dict[str, Any] | None = None) -> Workf
         summary=f"Saved daily brief to {note['rel_path']} with {len(papers)} arXiv paper(s).",
         data={"topic": topic, "papers": len(papers), "note": note, "model_used": model_used},
         timestamp=utc_now(),
+    )
+
+
+def workflow_daily_brief(params: dict[str, Any] | None = None) -> WorkflowResult:
+    """Write the morning brief. Under memory pressure only the AI summary is dropped."""
+    opts = params or {}
+    skip_llm = bool(opts.get("skip_llm", False)) or capture_hardware_snapshot().memory_pressure_high
+    result = run_daily_brief(summarize=None if skip_llm else summarize_with_local_model)
+    if bool(opts.get("notify", False)):
+        macos_notify("Your daily brief is ready", result.summary)
+    return WorkflowResult(
+        workflow="daily_brief", ok=result.ok, summary=result.summary, data=asdict(result), timestamp=utc_now()
     )
 
 
@@ -226,6 +239,10 @@ WORKFLOW_REGISTRY: dict[str, tuple[str, Callable[[dict[str, Any] | None], Workfl
     "daily_research_brief": (
         "Fetch recent arXiv papers on your focus topic, generate a digest note in knowledge/notes/, and index it.",
         workflow_daily_research_brief,
+    ),
+    "daily_brief": (
+        "Write one morning note with deadlines, project activity and new papers for your topics.",
+        workflow_daily_brief,
     ),
     "run_agent_goal": (
         "Execute any natural-language goal via AgentEngine with memory context and episodic logging.",

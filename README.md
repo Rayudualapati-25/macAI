@@ -22,6 +22,21 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for the complete system diagram, 11 cor
 
 ---
 
+## Daily Brief
+
+One local note each morning: upcoming deadlines, what changed in your projects, and new arXiv papers you haven't been shown before.
+
+```bash
+.venv/bin/python -m core.cli brief                                          # write and print today's brief
+.venv/bin/python -m core.cli brief --add-deadline "Paper due" 2027-01-15
+.venv/bin/python -m core.cli automate schedule seed                         # register the daily 08:00 job
+.venv/bin/python -m core.cli automate schedule install morning_research_brief   # turn it on
+```
+
+Put your own topics and folders in `config/daily_brief.local.json`, which overrides `config/daily_brief.json` and is never committed. Topics use [arXiv query syntax](https://info.arxiv.org/help/api/user-manual.html#query_details). Notes are saved in `knowledge/notes/`, also never committed. The AI summary needs Ollama running; everything else works without it.
+
+---
+
 ## Model Configuration (M3 Max 64 GB — ~29 GB Total)
 
 All three models fit **simultaneously** in 64 GB unified memory (`OLLAMA_MAX_LOADED_MODELS=3`) so switching between fast background tasks, heavy reasoning, and semantic retrieval has **zero reload latency**:

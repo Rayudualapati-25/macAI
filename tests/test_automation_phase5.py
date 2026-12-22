@@ -99,7 +99,14 @@ class AutomationPhase5Test(unittest.TestCase):
                 self.assertTrue(run_res["ok"], run_res)
                 self.assertFalse(run_res["skipped"])
 
-                # Memory pressure skips morning_research_brief cleanly
+                # A job marked skip_under_memory_pressure is skipped cleanly
+                sched.upsert_job(
+                    job_id="morning_research_brief",
+                    workflow="daily_research_brief",
+                    trigger_type="calendar",
+                    trigger_config={"hour": 8, "minute": 0},
+                    skip_under_memory_pressure=True,
+                )
                 pressured = HardwareSnapshot(
                     os="Darwin",
                     chip="Apple M3 Max",
