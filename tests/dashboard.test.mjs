@@ -79,6 +79,7 @@ test("tables", () => {
   const table = "<div><table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div>";
   assert.equal(html(markdown("Results:\n| A | B |\n|---|:-:|\n| 1 | 2 |\n\nDone")), `<p>Results:</p>${table}<p>Done</p>`);
   assert.equal(html(markdown("Use a | b\n---\nnext")), "<p>Use a | b</p><hr></hr><p>next</p>");
+  assert.ok(html(markdown("| A | B |\n|---|---|\n| `x \\| y` | 1 |")).includes("<td><code>x | y</code></td><td>1</td>"));
 });
 
 test("lists", () => {

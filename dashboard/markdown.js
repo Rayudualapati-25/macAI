@@ -49,7 +49,7 @@ const MARKER = /^\s*(?:[-*+]|(\d{1,9})[.)])\s+/;
 const MAX_NESTING = 8;
 
 const indentOf = (line) => line.match(/^\s*/)[0].length;
-const cells = (line) => line.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((cell) => cell.trim());
+const cells = (line) => line.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((cell) => cell.trim().replaceAll("\\|", "|"));
 
 function isTable(lines, at) {
   const [head, rule] = [cells(lines[at]), cells(lines[at + 1] ?? "")];
