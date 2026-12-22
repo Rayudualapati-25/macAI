@@ -1,0 +1,17 @@
+{
+  "description": "Explicit allowlist for macos_mcp (least privilege). Edit to approve additional apps or Apple Shortcuts.",
+  "approved_apps": [
+    "Terminal",
+    "Notes",
+    "Preview",
+    "Activity Monitor",
+    "Finder",
+    "Safari",
+    "Visual Studio Code",
+    "Obsidian"
+  ],
+  "approved_shortcuts": [
+    "PersonalAI Daily Brief",
+    "PersonalAI Focus Mode"
+  ]
+}

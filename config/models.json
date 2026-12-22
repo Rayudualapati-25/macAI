@@ -1,0 +1,50 @@
+{
+  "hardware": {
+    "machine": "Apple M3 Max MacBook Pro",
+    "unified_memory_gb": 64,
+    "min_free_disk_gib": 80,
+    "memory_pressure_warn_free_gb": 10.0
+  },
+  "ollama": {
+    "base_url": "http://127.0.0.1:11434",
+    "timeout_seconds": 300,
+    "default_keep_alive": "30m"
+  },
+  "tiers": {
+    "main": {
+      "model": "qwen3.6:35b",
+      "fallbacks": ["qwen3.6:35b-a3b", "qwen3:32b", "qwen3:14b", "qwen3.5:9b", "llama3.2:3b"],
+      "context": 32768,
+      "max_tokens": 4096,
+      "temperature": 0.2,
+      "think": true,
+      "multimodal": true,
+      "approx_size_gb": 22.0,
+      "role": "Main intelligence, complex reasoning, coding, research synthesis, and multi-step agent tasks"
+    },
+    "fast": {
+      "model": "qwen3.5:9b",
+      "fallbacks": ["qwen3:14b", "llama3.2:3b", "qwen3.6:35b"],
+      "context": 16384,
+      "max_tokens": 2048,
+      "temperature": 0.1,
+      "think": false,
+      "multimodal": true,
+      "approx_size_gb": 6.6,
+      "role": "Lightweight, fast background tasks: classification, extraction, short summaries, quick Q&A"
+    },
+    "embed": {
+      "model": "qwen3-embedding:0.6b",
+      "fallbacks": ["nomic-embed-text", "bge-m3"],
+      "context": 8192,
+      "approx_size_gb": 0.6,
+      "role": "Local semantic memory and vector retrieval"
+    }
+  },
+  "router": {
+    "main_threshold": 0.45,
+    "long_prompt_chars": 2400,
+    "very_long_prompt_chars": 8000,
+    "prefer_fast_when_loaded_under_pressure": true
+  }
+}

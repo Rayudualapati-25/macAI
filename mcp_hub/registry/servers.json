@@ -1,0 +1,76 @@
+{
+  "version": "1.0",
+  "description": "Native Phase 3 MCP servers built from scratch with the official MCP Python SDK.",
+  "servers": {
+    "filesystem_mcp": {
+      "enabled": true,
+      "transport": "stdio",
+      "command": "${ROOT}/.venv/bin/python",
+      "args": ["${ROOT}/mcp_hub/servers/filesystem_mcp.py"],
+      "env": {
+        "PERSONAL_AI_ROOT": "${ROOT}"
+      },
+      "description": "Read, search, create, and edit permitted files within Personal-AI."
+    },
+    "terminal_mcp": {
+      "enabled": true,
+      "transport": "stdio",
+      "command": "${ROOT}/.venv/bin/python",
+      "args": ["${ROOT}/mcp_hub/servers/terminal_mcp.py"],
+      "env": {
+        "PERSONAL_AI_ROOT": "${ROOT}"
+      },
+      "description": "Execute strictly allowlisted diagnostic and git/ollama shell commands."
+    },
+    "python_mcp": {
+      "enabled": true,
+      "transport": "stdio",
+      "command": "${ROOT}/.venv/bin/python",
+      "args": ["${ROOT}/mcp_hub/servers/python_mcp.py"],
+      "env": {
+        "PERSONAL_AI_ROOT": "${ROOT}"
+      },
+      "description": "Syntax-check and execute controlled, sandboxed Python experiments with timeouts."
+    },
+    "research_mcp": {
+      "enabled": true,
+      "transport": "stdio",
+      "command": "${ROOT}/.venv/bin/python",
+      "args": ["${ROOT}/mcp_hub/servers/research_mcp.py"],
+      "env": {
+        "PERSONAL_AI_ROOT": "${ROOT}"
+      },
+      "description": "Search arXiv and Crossref APIs, extract local PDFs via Poppler, build BibTeX, and save literature notes."
+    },
+    "macos_mcp": {
+      "enabled": true,
+      "transport": "stdio",
+      "command": "${ROOT}/.venv/bin/python",
+      "args": ["${ROOT}/mcp_hub/servers/macos_mcp.py"],
+      "env": {
+        "PERSONAL_AI_ROOT": "${ROOT}"
+      },
+      "description": "Inspect M3 Max system health, send notifications, list/run approved Shortcuts, and open approved macOS apps."
+    },
+    "memory_mcp": {
+      "enabled": true,
+      "transport": "stdio",
+      "command": "${ROOT}/.venv/bin/python",
+      "args": ["${ROOT}/mcp_hub/servers/memory_mcp.py"],
+      "env": {
+        "PERSONAL_AI_ROOT": "${ROOT}"
+      },
+      "description": "Hybrid local RAG (SQLite FTS5 + NumPy vectors), episodic lessons, and persistent research intelligence."
+    },
+    "scheduler_mcp": {
+      "enabled": true,
+      "transport": "stdio",
+      "command": "${ROOT}/.venv/bin/python",
+      "args": ["${ROOT}/mcp_hub/servers/scheduler_mcp.py"],
+      "env": {
+        "PERSONAL_AI_ROOT": "${ROOT}"
+      },
+      "description": "Create and monitor local macOS launchd scheduled tasks, workflows, and filesystem events."
+    }
+  }
+}
