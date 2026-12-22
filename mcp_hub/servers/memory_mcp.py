@@ -40,7 +40,7 @@ def memory_overview() -> dict[str, Any]:
 def _build_server():
     from mcp.server.fastmcp import FastMCP
 
-    mcp = FastMCP("memory_mcp")
+    mcp = FastMCP("memory_mcp", log_level="WARNING")
 
     @mcp.tool()
     def rag_search(query: str, limit: int = 6) -> list[dict[str, Any]]:

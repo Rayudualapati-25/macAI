@@ -1,0 +1,24 @@
+{
+  "description": "What agents may do. 'allow' runs straight away, 'ask' waits for your approval, and a tool listed in neither is refused. Rule of thumb: reading is allowed; anything that changes something, opens a web address or reads private data asks first.",
+  "allow": [
+    "safe_math", "current_time", "system_snapshot",
+    "list_directory", "read_file", "search_files",
+    "list_allowed_commands", "run_allowed_command",
+    "check_python_code", "run_python_experiment",
+    "search_arxiv", "lookup_doi", "extract_pdf", "build_bibtex",
+    "get_system_status", "send_notification", "list_shortcuts",
+    "rag_search", "ingest_knowledge", "recall_personal_memory", "get_failed_approaches", "get_memory_overview",
+    "list_available_workflows", "list_scheduled_jobs", "get_job_history", "scan_knowledge_changes",
+    "list_repositories", "git_status", "git_log", "git_diff",
+    "list_documents", "read_document", "summarize_csv",
+    "list_evaluations", "get_evaluation", "compare_evaluations",
+    "get_hardware_status", "list_loaded_models", "list_top_memory_processes"
+  ],
+  "ask": [
+    "write_file", "edit_file",
+    "save_literature_note", "save_fact", "save_paper", "save_decision", "save_hypothesis",
+    "run_approved_shortcut", "open_approved_app", "read_clipboard",
+    "create_scheduled_job", "run_workflow_now",
+    "fetch_page", "compile_latex", "run_evaluation", "unload_model"
+  ]
+}

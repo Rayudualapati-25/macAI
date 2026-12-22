@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-GIT_TIMEOUT_SECONDS = 20
+from core.git import STATUS, is_repository, run_git
+
 MAX_FILES_SCANNED = 50_000
 SKIP_DIRS = frozenset({"node_modules", "venv", "site-packages", "__pycache__", "build", "dist"})
 
@@ -21,19 +22,13 @@ class ProjectActivity:
 
 
 def _git(repo: Path, *args: str) -> list[str]:
-    proc = subprocess.run(
-        ["git", "--no-optional-locks", *args], cwd=repo, capture_output=True, text=True,
-        timeout=GIT_TIMEOUT_SECONDS, check=False,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(proc.stderr.strip()[:200] or "git failed")
-    return [line for line in proc.stdout.splitlines() if line.strip()]
+    return [line for line in run_git(repo, *args).splitlines() if line.strip()]
 
 
 def _repo_activity(repo: Path, since: datetime) -> ProjectActivity:
     has_commits = bool(_git(repo, "for-each-ref", "--count=1", "refs/heads"))
     commits = _git(repo, "log", f"--since={since.isoformat()}", "--format=%s") if has_commits else []
-    return ProjectActivity(repo.name, commits=tuple(commits), uncommitted=len(_git(repo, "status", "--porcelain")))
+    return ProjectActivity(repo.name, commits=tuple(commits), uncommitted=len(_git(repo, *STATUS, "--porcelain")))
 
 
 def _folder_activity(folder: Path, since: datetime) -> ProjectActivity:
@@ -65,7 +60,7 @@ def collect_activity(project_dirs: tuple[Path, ...], since: datetime) -> tuple[l
             continue
         for project in sorted(p for p in parent.iterdir() if p.is_dir() and not p.name.startswith(".")):
             try:
-                read = _repo_activity if (project / ".git").exists() else _folder_activity
+                read = _repo_activity if is_repository(project) else _folder_activity
                 item = read(project, since)
             except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
                 warnings.append(f"Could not check {project.name}: {exc}")

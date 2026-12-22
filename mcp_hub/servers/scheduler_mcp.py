@@ -17,7 +17,7 @@ from automation.workflows import execute_workflow, list_workflows
 def _build_server():
     from mcp.server.fastmcp import FastMCP
 
-    mcp = FastMCP("scheduler_mcp")
+    mcp = FastMCP("scheduler_mcp", log_level="WARNING")
 
     @mcp.tool()
     def list_available_workflows() -> list[dict[str, str]]:

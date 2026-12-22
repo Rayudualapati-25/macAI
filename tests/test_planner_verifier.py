@@ -81,6 +81,30 @@ class PlannerAndVerifierTest(unittest.TestCase):
         self.assertEqual(plan.steps[1].depends_on, ["step-1"])
         self.assertEqual([s.id for s in plan.ordered_steps()], ["step-1", "step-2"])
 
+    def test_planner_ignores_fields_of_the_wrong_type(self):
+        raw = json.dumps({"assumptions": 3, "steps": [{"id": "s1", "depends_on": 1, "suggested_tools": 5, "title": "T"}]})
+        with patch.object(self.router, "complete", return_value=_routed(raw)):
+            plan = self.planner.create_plan("Explain KV cache")
+        self.assertEqual((plan.steps[0].depends_on, plan.steps[0].suggested_tools, plan.assumptions), ([], [], []))
+
+    def test_verifier_accepts_only_a_clear_yes(self):
+        answers = {
+            '{"passed": true, "score": "high"}': True,
+            '{"passed": "true"}': True,
+            "no JSON here": True,  # the plain checks passed, and the report says the review was unreadable
+            '{"passed": "false", "score": 0.9}': False,
+            '{"passed": "no"}': False,
+            '{"score": 0.9}': False,
+            '{"passed": false, "issues": ["the answer was cut': False,
+            '{"passed": false, "score": "low", "issues": "one text, not a list"}': False,
+        }
+        for answer, expected in answers.items():
+            with self.subTest(answer=answer), patch.object(self.router, "complete", return_value=_routed(answer)):
+                report = self.verifier.verify(goal="g", instruction="i", output="text", use_llm_review=True)
+                self.assertEqual(report.passed, expected)
+                self.assertTrue(report.feedback)
+        self.assertEqual(report.feedback, "one text, not a list")
+
     def test_planner_fallback_on_malformed_json(self):
         with patch.object(self.router, "complete", return_value=_routed("Sorry, I forgot JSON!")):
             plan = self.planner.create_plan("Explain KV cache")

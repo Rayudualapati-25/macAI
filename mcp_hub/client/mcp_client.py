@@ -10,11 +10,15 @@ import asyncio
 import json
 import os
 import threading
+from concurrent.futures import Future
 from contextlib import AsyncExitStack
 from typing import Any
 
 from core.executor import ToolDispatcher
 from mcp_hub.registry.tool_registry import MCPToolRegistry
+
+OPEN_TIMEOUT_SECONDS = 60.0
+CLOSE_TIMEOUT_SECONDS = 20.0
 
 
 def _normalize_mcp_result(result: Any) -> Any:
@@ -66,13 +70,20 @@ class MCPClientManager:
                 "Official `mcp` Python SDK is not installed yet. Run `make setup` (installs requirements.txt)."
             ) from exc
 
+        try:
+            await self._connect(ClientSession, StdioServerParameters, stdio_client)
+        except BaseException:
+            await self._stack.aclose()
+            raise
+        return self
+
+    async def _connect(self, ClientSession: Any, StdioServerParameters: Any, stdio_client: Any) -> None:
         self.registry.clear_tools()
         for spec in self.registry.list_servers(only_enabled=True):
             if self.requested_servers is not None and spec.name not in self.requested_servers:
                 continue
 
-            env = dict(os.environ)
-            env.update(spec.env)
+            env = {**os.environ, **spec.env}
             params = StdioServerParameters(
                 command=spec.resolved_command(),
                 args=list(spec.args),
@@ -91,7 +102,6 @@ class MCPClientManager:
                     description=tool.description or "",
                     input_schema=tool.inputSchema or {"type": "object", "properties": {}},
                 )
-        return self
 
     async def __aexit__(self, exc_type, exc, tb) -> None:
         await self._stack.aclose()
@@ -109,11 +119,13 @@ class MCPClientManager:
         if session is None:
             raise RuntimeError(f"MCP server '{entry.server_name}' is not connected.")
         raw_result = await session.call_tool(entry.remote_name, arguments)
+        if raw_result.isError:
+            raise RuntimeError("\n".join(b.text for b in raw_result.content if b.type == "text") or "The tool failed.")
         return _normalize_mcp_result(raw_result)
 
 
 class SyncMCPBridge:
-    """Synchronous context manager bridging live async MCP servers into Phase 2's ToolDispatcher."""
+    """Lets synchronous code use the async MCP servers, through a background event loop."""
 
     def __init__(
         self,
@@ -127,44 +139,66 @@ class SyncMCPBridge:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._client: MCPClientManager | None = None
+        self._stop: asyncio.Event | None = None
+        self._servers_task: Future[None] | None = None
+        self._servers_closed = threading.Event()
+
+    async def _keep_servers_open(self, ready: Future[tuple[MCPClientManager, asyncio.Event]]) -> None:
+        """Opens and closes the servers in one task, because anyio does not allow two."""
+        stop = asyncio.Event()
+        try:
+            async with MCPClientManager(registry=self.registry, server_names=self.server_names) as client:
+                ready.set_result((client, stop))
+                await stop.wait()
+        except Exception as exc:
+            if ready.done():
+                raise
+            ready.set_exception(exc)
+        finally:
+            self._servers_closed.set()
 
     def __enter__(self) -> "SyncMCPBridge":
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._loop.run_forever, daemon=True, name="personal-ai-mcp-loop")
         self._thread.start()
-        self._client = MCPClientManager(registry=self.registry, server_names=self.server_names)
+        ready: Future[tuple[MCPClientManager, asyncio.Event]] = Future()
+        self._servers_task = asyncio.run_coroutine_threadsafe(self._keep_servers_open(ready), self._loop)
         try:
-            fut = asyncio.run_coroutine_threadsafe(self._client.__aenter__(), self._loop)
-            fut.result(timeout=60.0)
-        except Exception:
+            self._client, self._stop = ready.result(timeout=OPEN_TIMEOUT_SECONDS)
+        except BaseException:
+            self._servers_task.cancel()
+            self._servers_closed.wait(CLOSE_TIMEOUT_SECONDS)  # stops the servers that did start
             self._shutdown_loop()
             raise
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
-        if self._client is not None and self._loop is not None:
-            try:
-                fut = asyncio.run_coroutine_threadsafe(self._client.__aexit__(exc_type, exc, tb), self._loop)
-                fut.result(timeout=20.0)
-            finally:
-                self._client = None
-        self._shutdown_loop()
+        try:
+            if self._loop is not None and self._stop is not None and self._servers_task is not None:
+                self._loop.call_soon_threadsafe(self._stop.set)
+                self._servers_task.result(timeout=CLOSE_TIMEOUT_SECONDS)
+        finally:
+            self._client = None
+            self._shutdown_loop()
 
     def _shutdown_loop(self) -> None:
-        if self._loop is not None:
-            self._loop.call_soon_threadsafe(self._loop.stop)
-        if self._thread is not None:
-            self._thread.join(timeout=5.0)
-            self._thread = None
-        if self._loop is not None:
+        if self._loop is None or self._thread is None:
+            return
+        self._loop.call_soon_threadsafe(self._loop.stop)
+        self._thread.join(timeout=5.0)
+        if not self._thread.is_alive():
             self._loop.close()
-            self._loop = None
+        self._loop = self._thread = None
 
     def call_tool(self, exposed_name: str, arguments: dict[str, Any]) -> Any:
         if self._client is None or self._loop is None:
             raise RuntimeError("SyncMCPBridge is not active. Use it inside a `with SyncMCPBridge():` block.")
-        fut = asyncio.run_coroutine_threadsafe(self._client.call_tool(exposed_name, arguments), self._loop)
-        return fut.result(timeout=self.call_timeout)
+        call = asyncio.run_coroutine_threadsafe(self._client.call_tool(exposed_name, arguments), self._loop)
+        try:
+            return call.result(timeout=self.call_timeout)
+        except TimeoutError:
+            call.cancel()
+            raise TimeoutError(f"'{exposed_name}' did not finish within {self.call_timeout:.0f}s.") from None
 
     def register_into(self, dispatcher: ToolDispatcher) -> int:
         return self.registry.attach_to_dispatcher(dispatcher, self.call_tool)
@@ -185,6 +219,10 @@ async def smoke_test_servers(server_names: list[str] | None = None) -> dict[str,
             "macos_mcp": ("get_system_status", {}),
             "memory_mcp": ("get_memory_overview", {}),
             "scheduler_mcp": ("list_available_workflows", {}),
+            "git_mcp": ("list_repositories", {}),
+            "document_mcp": ("list_documents", {}),
+            "hardware_mcp": ("get_hardware_status", {}),
+            "experiment_mcp": ("list_evaluations", {}),
         }
         checks: dict[str, bool] = {}
         details: dict[str, Any] = {}

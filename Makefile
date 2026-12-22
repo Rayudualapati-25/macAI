@@ -1,4 +1,4 @@
-.PHONY: setup models status test mcp-test ingest bench history clean
+.PHONY: setup models ollama status dashboard test mcp-test eval ingest bench history clean
 
 PYTHON := .venv/bin/python
 
@@ -8,14 +8,23 @@ setup:
 models:
 	bash automation/pull_models.sh
 
+ollama:
+	set -a && . config/ollama.env && set +a && exec ollama serve
+
 status:
 	$(PYTHON) -m core.cli status
+
+dashboard:
+	$(PYTHON) -m core.cli serve
 
 test:
 	$(PYTHON) -m unittest discover -s tests -t . -v
 
 mcp-test:
 	$(PYTHON) -m core.cli mcp-test
+
+eval:
+	$(PYTHON) -m core.cli eval run
 
 ingest:
 	$(PYTHON) -m core.cli ingest

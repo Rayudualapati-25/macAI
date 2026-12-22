@@ -11,11 +11,12 @@ Validates step outputs and final deliverables BEFORE accepting results:
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from core.model_manager import extract_json
-from core.model_router import ModelRouter, TaskRequest
+from core.model_router import Completer, TaskRequest
 
 
 @dataclass
@@ -55,8 +56,35 @@ VERIFIER_SYSTEM_PROMPT = (
 )
 
 
+REJECTED = re.compile(r'"passed"\s*:\s*"?false', re.IGNORECASE)  # also finds a rejection in a reply that was cut off
+
+
+def _read_review(text: str) -> dict[str, Any] | None:
+    try:
+        parsed = extract_json(text)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _is_yes(value: Any) -> bool:
+    return value is True or str(value).strip().lower() == "true"
+
+
+def _as_texts(value: Any) -> list[str]:
+    items = value if isinstance(value, list) else [value or ""]
+    return [text for text in (str(item).strip() for item in items) if text]
+
+
+def _as_score(value: Any, *, default: float) -> float:
+    try:
+        return max(0.0, min(1.0, float(value)))
+    except (TypeError, ValueError):
+        return default
+
+
 class VerificationEngine:
-    def __init__(self, router: ModelRouter):
+    def __init__(self, router: Completer):
         self.router = router
 
     def deterministic_checks(
@@ -217,44 +245,37 @@ class VerificationEngine:
             )
         )
         model_used = routed.result.model
-        try:
-            parsed = extract_json(routed.result.content)
-            if not isinstance(parsed, dict):
-                raise ValueError("Verifier did not return a JSON object.")
-            llm_passed = bool(parsed.get("passed", False))
-            llm_score = max(0.0, min(1.0, float(parsed.get("score", 1.0 if llm_passed else 0.3))))
-            issues = [str(i).strip() for i in (parsed.get("issues") or []) if str(i).strip()]
-            feedback = str(parsed.get("feedback") or ("; ".join(issues) if issues else "OK")).strip()
+        parsed = _read_review(routed.result.content)
+        if parsed is None:
+            rejected = bool(REJECTED.search(routed.result.content))
+            detail = (
+                "The reviewer rejected this, but its reasons could not be read."
+                if rejected
+                else "Deterministic checks passed; the review itself could not be read."
+            )
             checks.append(
-                VerificationCheck(
-                    name="llm_skeptic_review",
-                    passed=llm_passed,
-                    detail="; ".join(issues) if issues else feedback,
-                )
+                VerificationCheck(name="llm_skeptic_review", passed=not rejected, detail=detail, severity="warning")
             )
             return VerificationReport(
-                passed=llm_passed,
-                score=round(llm_score, 3),
-                verdict="accepted" if llm_passed else "needs_revision",
+                passed=not rejected,
+                score=0.0 if rejected else 0.75,
+                verdict="needs_revision" if rejected else "accepted",
                 checks=checks,
-                feedback=feedback,
+                feedback=detail,
                 model_used=model_used,
             )
-        except Exception as exc:
-            # Fail open on deterministic pass only with explicit warning if JSON parse failed
-            checks.append(
-                VerificationCheck(
-                    name="llm_skeptic_review",
-                    passed=True,
-                    detail=f"Could not parse structured verifier JSON ({exc}); fell back to deterministic pass.",
-                    severity="warning",
-                )
-            )
-            return VerificationReport(
-                passed=True,
-                score=0.75,
-                verdict="accepted",
-                checks=checks,
-                feedback="Deterministic checks passed; verifier JSON was malformed.",
-                model_used=model_used,
-            )
+
+        passed = _is_yes(parsed.get("passed"))
+        issues = _as_texts(parsed.get("issues"))
+        feedback = str(parsed.get("feedback") or "; ".join(issues) or ("OK" if passed else "Rejected without a reason.")).strip()
+        checks.append(
+            VerificationCheck(name="llm_skeptic_review", passed=passed, detail="; ".join(issues) if issues else feedback)
+        )
+        return VerificationReport(
+            passed=passed,
+            score=round(_as_score(parsed.get("score"), default=1.0 if passed else 0.3), 3),
+            verdict="accepted" if passed else "needs_revision",
+            checks=checks,
+            feedback=feedback,
+            model_used=model_used,
+        )

@@ -2,7 +2,7 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -22,6 +22,23 @@ class TelemetryAndCLITest(unittest.TestCase):
         self.assertEqual(cfg["tiers"]["main"]["model"], "qwen3.6:35b")
         self.assertEqual(cfg["tiers"]["fast"]["model"], "qwen3.5:9b")
         self.assertEqual(cfg["tiers"]["embed"]["model"], "qwen3-embedding:0.6b")
+
+    def test_failed_calls_do_not_lower_the_average_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = MetricsStore(db_path=Path(tmp) / "m.db")
+            for seconds, success in ((4.0, True), (0.0, False)):
+                store.record(
+                    task_type="auto", complexity_score=0.2, chosen_tier="fast", chosen_model="m", fallback_used=False,
+                    prompt_chars=1, context_window=1, wall_seconds=seconds, success=success,
+                )
+            row = store.summary_by_model()[0]
+        self.assertEqual((row["calls"], row["successes"], row["avg_wall_seconds"]), (2, 1, 4.0))
+
+    def test_network_problems_are_shown_as_one_line(self):
+        shown = io.StringIO()
+        with patch("core.cli.ModelManager.list_models", side_effect=OSError("network is down")), redirect_stderr(shown):
+            self.assertEqual(cli.main(["models"]), 1)
+        self.assertEqual(shown.getvalue(), "Error: network is down\n")
 
     def test_hardware_snapshot_returns_valid_values(self):
         snap = capture_hardware_snapshot()

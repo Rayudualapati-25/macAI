@@ -55,6 +55,17 @@ class NativeMCPServersTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     filesystem_mcp.fs_read_file("../etc/passwd")
 
+    def test_search_does_not_follow_links_out_of_the_project(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, outside = Path(tmp, "project"), Path(tmp, "outside.txt")
+            (root / "knowledge").mkdir(parents=True)
+            outside.write_text("private words", encoding="utf-8")
+            (root / "knowledge" / "link.txt").symlink_to(outside)
+            (root / "knowledge" / "own.txt").write_text("private words", encoding="utf-8")
+            with patch.dict("os.environ", {"PERSONAL_AI_ROOT": str(root)}):
+                hits = filesystem_mcp.fs_search_text("private words")
+        self.assertEqual([h["path"] for h in hits], ["knowledge/own.txt"])
+
     def test_terminal_mcp_allowlist(self):
         allowed = terminal_mcp.terminal_allowed_commands()
         names = {c["name"] for c in allowed}
@@ -92,6 +103,7 @@ class NativeMCPServersTest(unittest.TestCase):
         papers = research_mcp.parse_arxiv_atom(SAMPLE_ARXIV)
         self.assertEqual(len(papers), 1)
         self.assertEqual(papers[0]["cite_key"], "hopper2026unified")
+        self.assertEqual(papers[0]["url"], "https://arxiv.org/abs/2601.00123v1")
 
         bib = research_mcp.research_build_bibtex(
             cite_key="hopper2026unified",
@@ -102,9 +114,6 @@ class NativeMCPServersTest(unittest.TestCase):
         )
         self.assertIn("@article{hopper2026unified,", bib)
         self.assertIn("Grace Hopper", bib)
-
-        with self.assertRaises(ValueError):
-            research_mcp.research_lookup_doi("not-a-doi")
 
         with tempfile.TemporaryDirectory() as tmp:
             with patch.dict("os.environ", {"PERSONAL_AI_ROOT": tmp}):
@@ -118,6 +127,22 @@ class NativeMCPServersTest(unittest.TestCase):
                 self.assertEqual(note["rel_path"], "knowledge/notes/moe-unified.md")
                 saved = (Path(tmp) / note["rel_path"]).read_text(encoding="utf-8")
                 self.assertIn("Lower latency", saved)
+
+    def test_every_paper_gets_a_usable_key(self):
+        def key(author, title):
+            feed = SAMPLE_ARXIV.replace("Grace Hopper", author).replace("Unified Memory MoE Scheduling on Apple Silicon", title)
+            return research_mcp.parse_arxiv_atom(feed)[0]["cite_key"]
+
+        self.assertEqual(key("Jos\u00e9 M\u00fcller", "\u00c9tude"), "muller2026etude")
+        self.assertEqual(key("\u674e\u660e", "\u6df1\u5ea6"), "anon2026paper")
+
+    def test_outside_searches_have_a_limited_size_and_shape(self):
+        with patch.object(research_mcp, "_http_get", side_effect=AssertionError("nothing may be sent")):
+            for doi in ("not-a-doi", "10.1/", "10.1234/two words", "10.1234/" + "x" * 500, "private/notes"):
+                with self.subTest(doi=doi[:20]), self.assertRaises(ValueError):
+                    research_mcp.research_lookup_doi(doi)
+            with self.assertRaises(ValueError):
+                research_mcp.research_search_arxiv("word " * 200)
 
     @unittest.skipUnless(sys.platform == "darwin", "needs osascript")
     def test_notification_text_is_never_run_as_a_script(self):

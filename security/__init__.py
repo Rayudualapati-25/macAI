@@ -1,1 +1,1 @@
-"""Phase 8 — Least-privilege security layer (permissions, human approvals, sandbox)."""
+"""Least-privilege layer: tool permissions, human approvals and the Python sandbox."""

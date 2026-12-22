@@ -54,10 +54,8 @@ class MemoryEngine:
 
         past_eps = self.episodic.search(goal, limit=episode_limit)
         if past_eps:
-            lines = ["## Relevant Past Runs & Lessons"]
-            for ep in past_eps:
-                fails = f" | avoid: {'; '.join(ep['failed_approaches'])}" if ep["failed_approaches"] else ""
-                lines.append(f"- ({ep['status']}) {ep['goal']}: {ep['summary'][:240]}{fails}")
+            # Not the answers: one may repeat a command hidden in a web page, and would bring it into every later run.
+            lines = ["## Earlier Runs (outcome and goal)", *(f"- ({ep['status']}) {ep['goal']}" for ep in past_eps)]
             sections.append("\n".join(lines))
 
         recalled = self.persistent.recall(goal, limit=4)

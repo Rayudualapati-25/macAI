@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import ssl
@@ -5,16 +6,19 @@ import subprocess
 import tempfile
 import unittest
 import urllib.error
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 from automation.daily_brief.activity import collect_activity
 from automation.daily_brief.config import BriefConfig, Topic, load_config
-from automation.daily_brief.deadlines import add_deadline, upcoming_deadlines
+from automation.daily_brief.deadlines import add_deadline, remove_deadline, upcoming_deadlines
 from automation.daily_brief.papers import collect_papers
 from automation.daily_brief.runner import run_daily_brief
 from automation.daily_brief.store import BriefStore
+from core.cli import main
+from core.errors import NotFoundError
 from mcp_hub.servers.research_mcp import _http_get, build_arxiv_query
 
 TODAY = date(2026, 12, 22)
@@ -26,7 +30,7 @@ def paper(pid="2612.00001v1", title="A Paper", published="2026-12-21T10:00:00Z")
 
 
 def config(**kw):
-    base = {"topics": (Topic("SISR", 'ti:"super-resolution"'),), "project_dirs": (), "papers_per_topic": 3,
+    base = {"topics": (Topic("Weather", 'ti:"weather forecasting"'),), "project_dirs": (), "papers_per_topic": 3,
             "max_paper_age_days": 14, "deadline_window_days": 21}
     return BriefConfig(**{**base, **kw})
 
@@ -49,7 +53,7 @@ class QueryTest(unittest.TestCase):
         self.assertEqual(build_arxiv_query("local LLM and agents"), "all:local AND all:LLM AND all:agents")
 
     def test_fielded_query_is_untouched(self):
-        self.assertEqual(build_arxiv_query('ti:"super-resolution" AND cat:cs.CV'), 'ti:"super-resolution" AND cat:cs.CV')
+        self.assertEqual(build_arxiv_query('ti:"weather forecasting" AND cat:cs.LG'), 'ti:"weather forecasting" AND cat:cs.LG')
 
     def test_empty_query_rejected(self):
         with self.assertRaises(ValueError):
@@ -106,7 +110,7 @@ class PapersTest(TempRootCase):
         found, warnings = collect_papers(config(), self.store, TODAY, search=fail, sleep=lambda s: None)
         self.assertEqual(found, [])
         self.assertEqual(len(calls), 3)
-        self.assertIn("SISR", warnings[0])
+        self.assertIn("Weather", warnings[0])
 
 
     def failing_calls(self, error):
@@ -174,6 +178,25 @@ class DeadlinesTest(TempRootCase):
         add_deadline("Far away", "2027-06-01", today=TODAY)
         found = upcoming_deadlines(TODAY, 21)
         self.assertEqual([(d.title, d.days_left(TODAY)) for d in found], [("Paper due", 2)])
+
+    def test_the_same_deadline_is_kept_once_and_can_be_removed(self):
+        for title in ("Paper due", "Paper  due", "Other"):
+            add_deadline(title, "2026-12-24", today=TODAY)
+        self.assertEqual([d.title for d in upcoming_deadlines(TODAY, 21)], ["Paper due", "Other"])
+        self.assertEqual(remove_deadline(" paper due", "2026-12-24").title, "Paper due")
+        self.assertEqual([d.title for d in upcoming_deadlines(TODAY, 21)], ["Other"])
+        for title, due in (("Paper due", "2026-12-24"), ("Other", "2026-12-25"), ("Other", "someday")):
+            with self.subTest(title=title, due=due), self.assertRaises(NotFoundError):
+                remove_deadline(title, due)
+
+    def test_from_the_terminal(self):
+        with redirect_stdout(io.StringIO()) as shown:
+            self.assertEqual(main(["brief", "--add-deadline", "Paper", "2099-01-01"]), 0)
+            self.assertEqual(main(["brief", "--remove-deadline", "Paper", "2099-01-01"]), 0)
+        self.assertEqual(shown.getvalue(), "Added: Paper, due 2099-01-01\nRemoved: Paper, due 2099-01-01\n")
+        with redirect_stderr(io.StringIO()) as problem:
+            self.assertEqual(main(["brief", "--remove-deadline", "Paper", "2099-01-01"]), 1)
+        self.assertIn("no deadline", problem.getvalue())
 
     def test_invalid_rejected(self):
         for title, due in (("", "2026-12-24"), ("x", "24/12/2026"), ("x", "2026-12-01")):

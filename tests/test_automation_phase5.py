@@ -11,7 +11,7 @@ from automation.events import EventRule, FileEventWatcher
 from automation.scheduler import TaskScheduler
 from automation.workflows import execute_workflow, list_workflows, workflow_hardware_guard
 from core import cli
-from core.model_manager import LoadedModel
+from core.model_manager import LoadedModel, OllamaRequestError
 from core.telemetry import HardwareSnapshot
 
 
@@ -171,6 +171,32 @@ class AutomationPhase5Test(unittest.TestCase):
             self.assertTrue(res.ok)
             self.assertEqual(res.data["papers"], 1)
             self.assertTrue((root / res.data["note"]["rel_path"]).is_file())
+
+    def test_a_missing_model_does_not_stop_the_workflows(self):
+        refused = OllamaRequestError("model 'x' not found")
+        paper = {"cite_key": "a2026b", "title": "T", "year": "2026", "abstract": "A", "url": "https://arxiv.org/abs/1", "authors": []}
+        pressured = HardwareSnapshot(
+            os="Darwin", chip="M", total_memory_gb=64.0, estimated_available_memory_gb=4.0,
+            disk_free_gib=200.0, disk_total_gib=926.0, memory_pressure_high=True,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            environment = {"PERSONAL_AI_ROOT": tmp, "OLLAMA_HOST_URL": "http://127.0.0.1:9"}
+            (Path(tmp) / "knowledge").mkdir()
+            with patch.dict("os.environ", environment), patch(
+                "automation.workflows.research_search_arxiv", return_value=[paper]
+            ), patch("automation.workflows.ModelRouter") as router, patch(
+                "automation.workflows.capture_hardware_snapshot", return_value=pressured
+            ), patch("core.model_manager.ModelManager.running_models", return_value=[LoadedModel("x", 9.0)]), patch(
+                "core.model_manager.ModelManager.unload", side_effect=refused
+            ):
+                router.return_value.complete.side_effect = refused
+                brief = execute_workflow("daily_research_brief", {"topic": "t"})
+                guard = workflow_hardware_guard({})
+        self.assertIn("not found", brief.summary)
+        # The daily brief uses daily-brief-<date>.md, and this workflow must not replace it.
+        self.assertNotIn("/daily-brief-", brief.data["note"]["rel_path"])
+        self.assertIn("not found", guard.summary)
+        self.assertNotIn("healthy", guard.summary)
 
     def test_cli_automate_workflows_and_hardware_guard(self):
         self.assertGreaterEqual(len(list_workflows()), 5)

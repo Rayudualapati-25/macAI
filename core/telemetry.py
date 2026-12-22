@@ -202,7 +202,7 @@ class MetricsStore:
                     chosen_model,
                     COUNT(*) AS calls,
                     SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END) AS successes,
-                    ROUND(AVG(wall_seconds), 3) AS avg_wall_seconds,
+                    ROUND(AVG(CASE WHEN success = 1 THEN wall_seconds END), 3) AS avg_wall_seconds,
                     ROUND(AVG(decode_tokens_per_sec), 2) AS avg_decode_tok_s,
                     ROUND(AVG(complexity_score), 3) AS avg_complexity
                 FROM inference_runs

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 1 CLI — Local LLM Inference Engine, Model Router & Telemetry Inspector."""
+"""Personal-AI command line. Commands for the agent team and evaluations are in core/cli_ops.py."""
 from __future__ import annotations
 
 import argparse
@@ -15,17 +15,20 @@ _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from automation.daily_brief.deadlines import add_deadline
+from automation.daily_brief.deadlines import add_deadline, remove_deadline
 from automation.scheduler import TaskScheduler
 from automation.workflows import create_knowledge_watcher, execute_workflow, list_workflows
+from core import cli_ops
+from core.errors import NotFoundError
 from core.executor import AgentEngine, ExecutionBudget, create_builtin_dispatcher
-from core.model_manager import ModelManager, OllamaUnavailableError, encode_image_b64
+from core.model_manager import ModelManager, encode_image_b64
 from core.model_router import ModelRouter, TaskRequest
 from core.planner import Planner
 from core.telemetry import MetricsStore, capture_hardware_snapshot, project_root
 from mcp_hub.client.mcp_client import SyncMCPBridge, smoke_test_servers
 from mcp_hub.registry.tool_registry import MCPToolRegistry
 from memory import MemoryEngine
+from security.permissions import PermissionEngine
 
 
 def _cosine(a: list[float], b: list[float]) -> float:
@@ -123,7 +126,7 @@ def cmd_bench(manager: ModelManager, router: ModelRouter, models: list[str], tri
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="personal-ai", description="Personal-AI CLI (Phases 1-3: Router, Agent Engine & Native MCP Hub)")
+    p = argparse.ArgumentParser(prog="personal-ai", description="Personal-AI: a local AI assistant for this Mac")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("status", help="Inspect M3 Max hardware, Ollama status, loaded models, and tier routing")
@@ -192,9 +195,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_mep = mem_sub.add_parser("episodes", help="Show recent episodic memory entries")
     p_mep.add_argument("--limit", type=int, default=10)
 
-    p_brief = sub.add_parser("brief", help="Write and print today's brief, or add a deadline to it")
+    p_brief = sub.add_parser("brief", help="Write and print today's brief, or change its deadlines")
     p_brief.add_argument("--no-llm", action="store_true", help="Skip the local AI summary")
-    p_brief.add_argument("--add-deadline", nargs=2, metavar=("TITLE", "YYYY-MM-DD"))
+    p_deadline = p_brief.add_mutually_exclusive_group()
+    p_deadline.add_argument("--add-deadline", nargs=2, metavar=("TITLE", "YYYY-MM-DD"))
+    p_deadline.add_argument("--remove-deadline", nargs=2, metavar=("TITLE", "YYYY-MM-DD"))
 
     p_auto = sub.add_parser("automate", help="Phase 5 macOS workflows, filesystem watcher, and launchd scheduler")
     auto_sub = p_auto.add_subparsers(dest="auto_cmd", required=True)
@@ -265,6 +270,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_hist = sub.add_parser("history", help="Show recent routed inference telemetry and per-model summary")
     p_hist.add_argument("--limit", type=int, default=15)
 
+    cli_ops.add_parsers(sub)
     return p
 
 
@@ -276,6 +282,8 @@ def main(argv: list[str] | None = None) -> int:
     router = ModelRouter(manager=manager, metrics=metrics)
 
     try:
+        if args.cmd in cli_ops.COMMANDS:
+            return cli_ops.COMMANDS[args.cmd](args, router)
         if args.cmd == "status":
             return cmd_status(manager, router)
         if args.cmd == "models":
@@ -324,7 +332,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(plan.to_dict(), indent=2))
             return 0
         if args.cmd == "run":
-            dispatcher = create_builtin_dispatcher()
+            permissions = PermissionEngine(ask=cli_ops.terminal_prompt())
+            dispatcher = create_builtin_dispatcher(permission_hook=permissions.hook("general", None))
             mem_engine = MemoryEngine(router=router) if args.use_memory else None
             cm = SyncMCPBridge(server_names=args.servers) if args.mcp else nullcontext(None)
             with cm as bridge:
@@ -425,6 +434,10 @@ def main(argv: list[str] | None = None) -> int:
             if args.add_deadline:
                 deadline = add_deadline(*args.add_deadline)
                 print(f"Added: {deadline.title}, due {deadline.due}")
+                return 0
+            if args.remove_deadline:
+                deadline = remove_deadline(*args.remove_deadline)
+                print(f"Removed: {deadline.title}, due {deadline.due}")
                 return 0
             brief = execute_workflow("daily_brief", {"skip_llm": args.no_llm})
             print((project_root() / brief.data["rel_path"]).read_text(encoding="utf-8"))
@@ -549,7 +562,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"summary": metrics.summary_by_model(), "recent": metrics.recent(args.limit)}, indent=2))
             return 0
         return 0
-    except (OllamaUnavailableError, RuntimeError, ValueError) as exc:
+    except (RuntimeError, ValueError, OSError, NotFoundError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

@@ -10,8 +10,7 @@ from typing import Any, Callable
 
 from core.executor import ToolDefinition, ToolDispatcher
 from mcp_hub.servers.common import project_root
-
-MUTATING_PREFIXES = ("write_", "edit_", "create_", "delete_", "run_approved_", "open_approved_", "save_")
+from security.permissions import ALLOW, load_tool_levels
 
 
 @dataclass
@@ -53,6 +52,7 @@ class MCPToolRegistry:
         self.manifest_path = manifest_path or (project_root() / "mcp_hub" / "registry" / "servers.json")
         self._servers: dict[str, MCPServerSpec] = {}
         self._tools: dict[str, MCPToolEntry] = {}
+        self._levels = load_tool_levels()
         self.reload_servers()
 
     def reload_servers(self) -> None:
@@ -92,14 +92,13 @@ class MCPToolRegistry:
         input_schema: dict[str, Any] | None = None,
     ) -> MCPToolEntry:
         exposed = remote_name if remote_name not in self._tools else f"{server_name}__{remote_name}"
-        read_only = not any(remote_name.startswith(prefix) for prefix in MUTATING_PREFIXES)
         entry = MCPToolEntry(
             exposed_name=exposed,
             server_name=server_name,
             remote_name=remote_name,
             description=f"[{server_name}] {description}".strip(),
             input_schema=input_schema or {"type": "object", "properties": {}},
-            read_only=read_only,
+            read_only=self._levels.get(exposed) == ALLOW,
         )
         self._tools[exposed] = entry
         return entry

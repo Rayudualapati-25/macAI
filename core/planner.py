@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from core.model_manager import extract_json
-from core.model_router import ModelRouter, TaskRequest
+from core.model_router import Completer, TaskRequest
 
 
 @dataclass
@@ -23,6 +23,7 @@ class PlanStep:
     depends_on: list[str] = field(default_factory=list)
     verification_hint: str = ""
     status: str = "pending"
+    agent: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -88,8 +89,12 @@ PLANNER_SYSTEM_PROMPT = (
 )
 
 
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 class Planner:
-    def __init__(self, router: ModelRouter):
+    def __init__(self, router: Completer):
         self.router = router
 
     def create_plan(
@@ -297,13 +302,13 @@ class Planner:
             sid = str(raw_step.get("id") or f"step-{idx}").strip() or f"step-{idx}"
             if sid in seen_ids:
                 sid = f"step-{idx}"
-            raw_tools = raw_step.get("suggested_tools") or []
+            raw_tools = _as_list(raw_step.get("suggested_tools"))
             suggested = [
                 str(t).strip()
                 for t in raw_tools
                 if isinstance(t, str) and (not valid_tool_names or t.strip() in valid_tool_names)
             ]
-            raw_deps = raw_step.get("depends_on") or []
+            raw_deps = _as_list(raw_step.get("depends_on"))
             # Only allow references to strictly earlier step IDs to guarantee an acyclic DAG
             deps = [str(d).strip() for d in raw_deps if isinstance(d, str) and d.strip() in seen_ids]
             seen_ids.add(sid)
@@ -316,6 +321,7 @@ class Planner:
                     suggested_tools=suggested,
                     depends_on=deps,
                     verification_hint=str(raw_step.get("verification_hint") or "Verify accuracy and grounding.").strip(),
+                    agent=str(raw_step.get("agent") or "").strip(),
                 )
             )
 
@@ -335,7 +341,7 @@ class Planner:
                 fallback_used=True,
             )
 
-        assumptions = [str(a).strip() for a in (parsed.get("assumptions") or []) if str(a).strip()][:6]
+        assumptions = [str(a).strip() for a in _as_list(parsed.get("assumptions")) if str(a).strip()][:6]
         return ExecutionPlan(
             goal=goal,
             summary=str(parsed.get("summary") or f"Plan with {len(steps)} step(s).").strip(),

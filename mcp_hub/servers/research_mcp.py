@@ -6,6 +6,7 @@ import re
 import ssl
 import subprocess
 import sys
+import unicodedata
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -23,6 +24,8 @@ from mcp_hub.servers.common import find_binary, project_root, safe_resolve, slug
 ARXIV_NS = {"atom": "http://www.w3.org/2005/Atom"}
 ARXIV_FIELD = re.compile(r"\b(?:ti|au|abs|co|jr|cat|rn|id|all):")
 ARXIV_STOPWORDS = {"a", "an", "and", "for", "in", "of", "on", "or", "the", "to", "with"}
+MAX_QUERY_CHARS = 300  # searches need no approval, so they must not carry whole notes
+DOI = re.compile(r"10\.\d{4,9}/\S{1,200}")
 USER_AGENT = "Personal-AI-ResearchMCP/1.0 (+localhost)"
 
 
@@ -35,6 +38,12 @@ def _http_get(url: str, timeout: int = 20) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=timeout, context=_tls_context()) as resp:
         return resp.read().decode("utf-8", errors="replace")
+
+
+def _key_part(words: str, fallback: str) -> str:
+    """Letters and digits a citation key may contain. Accents are dropped, other alphabets use the fallback."""
+    plain = unicodedata.normalize("NFKD", words).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]", "", plain.lower()) or fallback
 
 
 def parse_arxiv_atom(xml_text: str) -> list[dict[str, Any]]:
@@ -58,8 +67,8 @@ def parse_arxiv_atom(xml_text: str) -> list[dict[str, Any]]:
             if link.attrib.get("title") == "pdf" or link.attrib.get("type") == "application/pdf":
                 pdf_url = link.attrib.get("href", pdf_url)
                 break
-        first_last = re.sub(r"[^a-z0-9]", "", authors[0].split()[-1].lower()) if authors else "anon"
-        first_word = re.sub(r"[^a-z0-9]", "", title.split()[0].lower()) if title else "paper"
+        first_last = _key_part(authors[0].split()[-1] if authors else "", "anon")
+        first_word = _key_part(title.split()[0] if title else "", "paper")
         papers.append(
             {
                 "arxiv_id": arxiv_id,
@@ -70,7 +79,7 @@ def parse_arxiv_atom(xml_text: str) -> list[dict[str, Any]]:
                 "published": published,
                 "categories": categories,
                 "abstract": summary[:2200],
-                "url": raw_id,
+                "url": re.sub(r"^http://", "https://", raw_id),
                 "pdf_url": pdf_url,
             }
         )
@@ -82,6 +91,8 @@ def build_arxiv_query(query: str) -> str:
     clean = query.strip()
     if not clean:
         raise ValueError("arXiv query must be non-empty.")
+    if len(clean) > MAX_QUERY_CHARS:
+        raise ValueError(f"Use at most {MAX_QUERY_CHARS} characters. A few key words work best.")
     if ARXIV_FIELD.search(clean):
         return clean
     words = [w for w in re.findall(r"[\w-]+", clean) if w.lower() not in ARXIV_STOPWORDS]
@@ -107,7 +118,7 @@ def research_search_arxiv(query: str, max_results: int = 5, sort_by: str = "rele
 
 def research_lookup_doi(doi: str) -> dict[str, Any]:
     clean = doi.strip().removeprefix("https://doi.org/").removeprefix("http://doi.org/")
-    if "/" not in clean:
+    if not DOI.fullmatch(clean):
         raise ValueError("Provide a valid DOI (e.g. '10.48550/arXiv.1706.03762').")
     data = json.loads(_http_get(f"https://api.crossref.org/works/{urllib.parse.quote(clean, safe='')}"))
     msg = data.get("message") or {}
@@ -156,8 +167,25 @@ def research_extract_pdf(rel_path: str, max_chars: int = 24_000) -> dict[str, An
     }
 
 
-def _bib_escape(val: str) -> str:
-    return val.replace("{", "\\{").replace("}", "\\}").replace("\n", " ").strip()
+def _braces_match(text: str) -> bool:
+    depth = 0
+    for char in text:
+        depth += (char == "{") - (char == "}")
+        if depth < 0:
+            return False
+    return depth == 0
+
+
+def _bib_text(value: str) -> str:
+    """One line of BibTeX: keeps LaTeX maths, escapes & % #, and drops braces that would break the file."""
+    line = " ".join(value.split())
+    line = line if _braces_match(line) else re.sub(r"[{}]", "", line)
+    return re.sub(r"(?<!\\)([&%#])", r"\\\1", line)
+
+
+def _bib_raw(value: str) -> str:
+    """A URL or DOI: BibTeX wants these unescaped, so only characters that end the field are removed."""
+    return re.sub(r"[{}\s]", "", value)
 
 
 def research_build_bibtex(
@@ -170,17 +198,17 @@ def research_build_bibtex(
     venue: str = "arXiv preprint",
 ) -> str:
     clean_key = re.sub(r"[^a-zA-Z0-9_:-]", "", cite_key) or "ref"
-    author_line = " and ".join(_bib_escape(a) for a in authors) if authors else "Unknown"
+    author_line = " and ".join(_bib_text(a) for a in authors) if authors else "Unknown"
     fields = [
-        f"  title = {{{{{_bib_escape(title)}}}}}",
+        f"  title = {{{{{_bib_text(title)}}}}}",
         f"  author = {{{author_line}}}",
-        f"  year = {{{_bib_escape(str(year))}}}",
-        f"  journal = {{{_bib_escape(venue)}}}",
+        f"  year = {{{_bib_text(str(year))}}}",
+        f"  journal = {{{_bib_text(venue)}}}",
     ]
     if doi:
-        fields.append(f"  doi = {{{_bib_escape(doi)}}}")
+        fields.append(f"  doi = {{{_bib_raw(doi)}}}")
     if url:
-        fields.append(f"  url = {{{_bib_escape(url)}}}")
+        fields.append(f"  url = {{{_bib_raw(url)}}}")
     return f"@article{{{clean_key},\n" + ",\n".join(fields) + "\n}"
 
 
@@ -211,7 +239,7 @@ def research_save_note(
 def _build_server():
     from mcp.server.fastmcp import FastMCP
 
-    mcp = FastMCP("research_mcp")
+    mcp = FastMCP("research_mcp", log_level="WARNING")
 
     @mcp.tool()
     def search_arxiv(query: str, max_results: int = 5, sort_by: str = "relevance") -> list[dict[str, Any]]:

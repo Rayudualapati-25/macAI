@@ -2,18 +2,18 @@
 __pycache__/
 *.pyc
 .DS_Store
-monitoring/*.db
-monitoring/*.db-*
-monitoring/runs/
-monitoring/fs_state.json
+monitoring/*
+!monitoring/.gitkeep
+!monitoring/__init__.py
 automation/launchd/*.plist
 memory/*.db
 memory/*.db-*
-experiments/runs/
-experiments/sandbox/
 .env
-# Personal content: this repo is public
-knowledge/notes/
-knowledge/**/*.pdf
+# Personal content. This repo is public, so new files in these folders stay on this Mac.
+knowledge/*
+!knowledge/.gitkeep
+!knowledge/apple_silicon_ai_notes.md
+experiments/*
+!experiments/.gitkeep
 config/*.local.json
 .env.*

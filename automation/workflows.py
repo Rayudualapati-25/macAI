@@ -10,15 +10,18 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable
 
+from agents.literature import write_literature_report
 from automation.daily_brief.runner import run_daily_brief, summarize_with_local_model
 from automation.events import EventRule, FileEvent, FileEventWatcher
 from core.executor import AgentEngine, create_builtin_dispatcher
-from core.model_manager import ModelManager, OllamaUnavailableError
+from core.model_manager import ModelManager, OllamaRequestError, OllamaUnavailableError
 from core.model_router import ModelRouter, TaskRequest
+from core.orchestrator import Orchestrator
 from core.telemetry import capture_hardware_snapshot, utc_now
 from mcp_hub.servers.macos_mcp import macos_notify, macos_run_shortcut
 from mcp_hub.servers.research_mcp import research_save_note, research_search_arxiv
 from memory import MemoryEngine
+from security.permissions import PermissionEngine
 
 
 @dataclass
@@ -73,6 +76,7 @@ def workflow_hardware_guard(params: dict[str, Any] | None = None) -> WorkflowRes
     unloaded: list[str] = []
     running: list[dict[str, Any]] = []
     ollama_online = False
+    problem = ""
 
     try:
         loaded = mgr.running_models()
@@ -87,6 +91,8 @@ def workflow_hardware_guard(params: dict[str, Any] | None = None) -> WorkflowRes
                 unloaded.append(m.name)
     except OllamaUnavailableError:
         ollama_online = False
+    except OllamaRequestError as exc:
+        problem = f" A model could not be unloaded: {exc}"
 
     if unloaded:
         summary = f"High memory pressure ({hw.estimated_available_memory_gb} GB avail); unloaded {unloaded}."
@@ -94,14 +100,14 @@ def workflow_hardware_guard(params: dict[str, Any] | None = None) -> WorkflowRes
             macos_notify("Personal-AI Memory Guard", summary)
     else:
         summary = (
-            f"M3 Max healthy: {hw.estimated_available_memory_gb} GB avail RAM, "
+            f"{'Memory is low' if hw.memory_pressure_high else 'M3 Max healthy'}: {hw.estimated_available_memory_gb} GB avail RAM, "
             f"{hw.disk_free_gib} GiB free SSD, {len(running)} model(s) loaded."
         )
 
     return WorkflowResult(
         workflow="hardware_guard",
-        ok=True,
-        summary=summary,
+        ok=not problem,
+        summary=summary + problem,
         data={
             "hardware": hw.to_dict(),
             "ollama_online": ollama_online,
@@ -132,7 +138,7 @@ def workflow_daily_research_brief(params: dict[str, Any] | None = None) -> Workf
     findings = [f"[{p['cite_key']}] {p['title']} ({p['year']}) — {p['abstract'][:220]}..." for p in papers]
     citations = [f"{p['cite_key']}: {p['title']} ({p['url']})" for p in papers]
 
-    model_used = "none"
+    model_used, problem = "none", ""
     if not skip_llm and papers:
         try:
             router = ModelRouter()
@@ -149,11 +155,11 @@ def workflow_daily_research_brief(params: dict[str, Any] | None = None) -> Workf
             )
             summary_text = routed.result.content.strip() or summary_text
             model_used = routed.result.model
-        except OllamaUnavailableError:
-            pass
+        except (OllamaUnavailableError, OllamaRequestError) as exc:
+            problem = f" Without an AI summary: {exc}"
 
     note = research_save_note(
-        slug=f"daily-brief-{today}",
+        slug=f"research-brief-{today}",
         title=f"Daily Research Brief ({today}): {topic}",
         summary=summary_text,
         key_findings=findings,
@@ -167,7 +173,7 @@ def workflow_daily_research_brief(params: dict[str, Any] | None = None) -> Workf
     return WorkflowResult(
         workflow="daily_research_brief",
         ok=True,
-        summary=f"Saved daily brief to {note['rel_path']} with {len(papers)} arXiv paper(s).",
+        summary=f"Saved daily brief to {note['rel_path']} with {len(papers)} arXiv paper(s).{problem}",
         data={"topic": topic, "papers": len(papers), "note": note, "model_used": model_used},
         timestamp=utc_now(),
     )
@@ -193,7 +199,8 @@ def workflow_run_agent_goal(params: dict[str, Any] | None = None) -> WorkflowRes
         raise ValueError("workflow 'run_agent_goal' requires a non-empty 'goal' parameter.")
     router = ModelRouter()
     mem = MemoryEngine(router=router)
-    engine = AgentEngine(router=router, dispatcher=create_builtin_dispatcher(), memory=mem)
+    hook = PermissionEngine().hook("general", None)
+    engine = AgentEngine(router=router, dispatcher=create_builtin_dispatcher(permission_hook=hook), memory=mem)
     report = engine.run(
         goal,
         max_steps=int(opts.get("max_steps", 4)),
@@ -208,6 +215,42 @@ def workflow_run_agent_goal(params: dict[str, Any] | None = None) -> WorkflowRes
         summary=f"Run {report.run_id} finished with status={report.status}.",
         data={"run_id": report.run_id, "status": report.status, "trace_path": report.trace_path, "answer": report.final_answer[:2000]},
         timestamp=utc_now(),
+    )
+
+
+def workflow_run_agent_team(params: dict[str, Any] | None = None) -> WorkflowResult:
+    """Give a goal to the agent team. Nobody is there to approve anything, so tools that ask first are refused."""
+    opts = params or {}
+    router = ModelRouter()
+    report = Orchestrator(router, memory=MemoryEngine(router=router)).run(
+        str(opts.get("goal") or ""), agent=opts.get("agent") or None
+    )
+    if bool(opts.get("notify", False)):
+        macos_notify("Your agents finished", f"{report.status}: {report.goal[:100]}")
+    return WorkflowResult(
+        workflow="run_agent_team",
+        ok=report.status == "completed",
+        summary=f"Run {report.run_id} finished with status={report.status}.",
+        data={"run_id": report.run_id, "trace_path": report.trace_path, "answer": report.final_answer[:2000]},
+        timestamp=utc_now(),
+    )
+
+
+def workflow_literature_report(params: dict[str, Any] | None = None) -> WorkflowResult:
+    """Write a cited report on a topic from arXiv abstracts and add it to the searchable knowledge."""
+    opts = params or {}
+    router = ModelRouter()
+    report = write_literature_report(
+        str(opts.get("topic") or ""), router=router, max_papers=int(opts.get("max_papers", 8)),
+        sort_by=str(opts.get("sort_by") or "relevance"),
+    )
+    MemoryEngine(router=router).semantic.ingest_directory()
+    summary = f"Saved {report.rel_path}, citing {len(report.cited)} paper(s)."
+    if bool(opts.get("notify", False)):
+        macos_notify("Literature report ready", summary)
+    return WorkflowResult(
+        workflow="literature_report", ok=report.ok, summary=" ".join([summary, *report.problems]),
+        data=asdict(report), timestamp=utc_now(),
     )
 
 
@@ -247,6 +290,14 @@ WORKFLOW_REGISTRY: dict[str, tuple[str, Callable[[dict[str, Any] | None], Workfl
     "run_agent_goal": (
         "Execute any natural-language goal via AgentEngine with memory context and episodic logging.",
         workflow_run_agent_goal,
+    ),
+    "run_agent_team": (
+        "Give a goal to the agent team. Tools that need your approval are refused, because nobody is there to ask.",
+        workflow_run_agent_team,
+    ),
+    "literature_report": (
+        "Write a cited report on a topic from arXiv abstracts, with a .bib file.",
+        workflow_literature_report,
     ),
     "run_approved_shortcut": (
         "Invoke an approved macOS Apple Shortcut from config/approved_macos.json.",

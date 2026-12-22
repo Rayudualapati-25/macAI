@@ -69,6 +69,12 @@ class ModelRouterTest(unittest.TestCase):
         self.assertTrue(dec.think)
         self.assertGreaterEqual(dec.complexity.score, 0.45)
 
+    def test_a_chat_model_never_replaces_a_missing_embedding_model(self):
+        dec = self.router.route(
+            TaskRequest(prompt="x", task_type="embed"), installed_models=["qwen3:14b"], loaded_models=[], hardware=HEALTHY_HW
+        )
+        self.assertEqual(dec.selected_model, "qwen3-embedding:0.6b")
+
     def test_embed_task_routes_to_embedding_model(self):
         dec = self.router.route(
             TaskRequest(prompt="vectorize this abstract", task_type="embed"),
@@ -101,6 +107,27 @@ class ModelRouterTest(unittest.TestCase):
         )
         self.assertEqual(dec.tier, "fast")
         self.assertTrue(any("memory_pressure_guard" in r for r in dec.reasons))
+
+    def _complete(self, *results, **request):
+        with patch.object(self.router, "route", side_effect=self._route), patch.object(
+            self.manager, "chat", side_effect=results
+        ) as chat:
+            return self.router.complete(TaskRequest(prompt="Sum?", force_tier="main", **request)), chat
+
+    def _route(self, req):
+        return ModelRouter.route(self.router, req, installed_models=ALL_MODELS, loaded_models=[], hardware=HEALTHY_HW)
+
+    def test_an_answer_left_in_the_thinking_is_asked_for_again(self):
+        lost = InferenceResult(model="m", content=" ", thinking="34.8", wall_seconds=2.0)
+        response, chat = self._complete(lost, InferenceResult(model="m", content="34.8", wall_seconds=1.0))
+        self.assertEqual((response.result.content, response.result.wall_seconds), ("34.8", 3.0))
+        self.assertEqual([call.kwargs["think"] for call in chat.call_args_list], [True, False])
+        self.assertEqual(len(self.metrics.recent()), 2)
+
+    def test_tool_calls_and_replies_without_thinking_are_not_repeated(self):
+        call = InferenceResult(model="m", content="", tool_calls=[{"function": {"name": "f"}}])
+        self.assertEqual(self._complete(call)[1].call_count, 1)
+        self.assertEqual(self._complete(InferenceResult(model="m", content=""), require_thinking=False)[1].call_count, 1)
 
     def test_complete_logs_success_and_failure_to_sqlite(self):
         fake = InferenceResult(

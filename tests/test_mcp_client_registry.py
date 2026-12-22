@@ -1,12 +1,16 @@
 import io
 import json
+import os
+import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from core import cli
 from core.executor import ToolDispatcher
-from mcp_hub.client.mcp_client import _normalize_mcp_result
+from mcp_hub.client.mcp_client import SyncMCPBridge, _normalize_mcp_result
 from mcp_hub.registry.tool_registry import MCPToolRegistry
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,6 +31,11 @@ class MCPClientAndRegistryTest(unittest.TestCase):
                 "macos_mcp",
                 "memory_mcp",
                 "scheduler_mcp",
+                "git_mcp",
+                "document_mcp",
+                "browser_mcp",
+                "hardware_mcp",
+                "experiment_mcp",
             },
         )
         for spec in servers:
@@ -91,7 +100,31 @@ class MCPClientAndRegistryTest(unittest.TestCase):
             rc = cli.main(["mcp-servers"])
         self.assertEqual(rc, 0)
         servers = json.loads(buf.getvalue())
-        self.assertEqual(len(servers), 7)
+        self.assertEqual(len(servers), len(MCPToolRegistry().list_servers()))
+
+    def test_a_server_that_hangs_at_startup_is_stopped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pid_file, script = Path(tmp, "pid"), Path(tmp, "server.py")
+            script.write_text(
+                f"import os, pathlib, time\npathlib.Path({str(pid_file)!r}).write_text(str(os.getpid()))\ntime.sleep(60)\n"
+            )
+            registry = MCPToolRegistry()
+            registry.get_server("filesystem_mcp").args = [str(script)]
+            with patch("mcp_hub.client.mcp_client.OPEN_TIMEOUT_SECONDS", 1.0), self.assertRaises(TimeoutError):
+                SyncMCPBridge(registry=registry, server_names=["filesystem_mcp"]).__enter__()
+            pid, deadline = int(pid_file.read_text()), time.monotonic() + 3
+            with self.assertRaises(ProcessLookupError):
+                while time.monotonic() < deadline:
+                    os.kill(pid, 0)
+                    time.sleep(0.05)
+
+    def test_a_failed_tool_call_is_reported_as_failed(self):
+        with SyncMCPBridge(server_names=["filesystem_mcp"]) as bridge:
+            dispatcher = ToolDispatcher()
+            bridge.register_into(dispatcher)
+            trace = dispatcher.invoke("read_file", {"rel_path": "does/not/exist.md"})
+        self.assertFalse(trace.ok)
+        self.assertIn("does/not/exist.md", trace.error)
 
 
 if __name__ == "__main__":

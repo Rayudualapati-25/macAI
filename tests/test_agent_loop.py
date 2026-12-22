@@ -2,12 +2,14 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from core import cli
 from core.executor import (
+    UNTRUSTED_RESULT_NOTE,
     AgentEngine,
     ExecutionBudget,
     ExecutionEngine,
@@ -20,6 +22,7 @@ from core.model_manager import InferenceResult, ModelManager
 from core.model_router import ComplexityAnalysis, ModelRouter, RoutedResponse, RoutingDecision
 from core.planner import PlanStep
 from core.telemetry import MetricsStore
+from tests.fakes import reply
 
 
 def _routed_msg(content: str = "", tool_calls: list | None = None, model: str = "qwen3.6:35b") -> RoutedResponse:
@@ -40,6 +43,11 @@ def _routed_msg(content: str = "", tool_calls: list | None = None, model: str = 
     )
     res = InferenceResult(model=model, content=content, tool_calls=calls, raw_message=raw_msg, wall_seconds=0.05)
     return RoutedResponse(decision=dec, result=res)
+
+
+def _plan(*titles: str) -> RoutedResponse:
+    steps = [{"id": f"step-{i}", "title": t, "instruction": "do it", "expected_output": "x"} for i, t in enumerate(titles, 1)]
+    return reply(json.dumps({"summary": "s", "steps": steps}))
 
 
 class AgentLoopTest(unittest.TestCase):
@@ -187,6 +195,65 @@ class AgentLoopTest(unittest.TestCase):
         saved = json.loads(Path(report.trace_path).read_text(encoding="utf-8"))
         self.assertEqual(saved["status"], "completed")
 
+    def _run_engine(self, replies, *, memory=None, **options):
+        with patch.dict("os.environ", {"PERSONAL_AI_ROOT": str(self.root)}):
+            with patch.object(self.router, "complete", side_effect=replies):
+                return AgentEngine(router=self.router, memory=memory).run("Do it", max_step_retries=0, **options)
+
+    def test_a_failed_run_says_why_and_keeps_the_rejected_text(self):
+        rejected = json.dumps({"passed": False, "score": 0.1, "issues": [], "feedback": "It was not\nsaved."})
+        report = self._run_engine([_plan("Write it"), reply("My sentence."), reply(rejected)])
+        self.assertEqual(report.status, "failed")
+        self.assertIn("**Write it:** It was not saved.", report.final_answer)
+        self.assertIn("My sentence.", report.final_answer)
+
+    def test_a_partly_finished_run_names_what_is_missing(self):
+        replies = [_plan("First", "Second"), reply("one"), reply(""), reply("Only one.")]
+        report = self._run_engine(replies, use_llm_verify=False)
+        self.assertEqual(report.status, "partial")
+        self.assertTrue(report.final_answer.startswith("Only one."))
+        self.assertIn("**Second:**", report.final_answer)
+        self.assertNotIn("**First:**", report.final_answer)
+
+    def test_work_is_kept_when_the_check_cannot_run(self):
+        report = self._run_engine([_plan("Write it"), reply("My sentence."), RuntimeError("model gone")])
+        self.assertEqual((report.status, report.step_records[0].attempts), ("failed", 1))
+        self.assertIn("My sentence.", report.final_answer)
+        self.assertIn("model gone", report.final_answer)
+        self.assertTrue(Path(report.trace_path).is_file())
+
+    def test_a_check_that_cannot_run_does_not_repeat_the_step(self):
+        with patch.dict("os.environ", {"PERSONAL_AI_ROOT": str(self.root)}):
+            with patch.object(self.router, "complete", side_effect=[_plan("Send"), reply("sent"), RuntimeError("gone")]):
+                report = AgentEngine(router=self.router).run("Do it", max_step_retries=3)
+        self.assertEqual(report.step_records[0].attempts, 1)
+
+    def test_step_results_are_kept_when_they_cannot_be_combined(self):
+        replies = [_plan("First", "Second"), reply("one"), reply("two"), RuntimeError("model gone")]
+        report = self._run_engine(replies, use_llm_verify=False)
+        self.assertEqual(report.status, "partial")
+        for text in ("one", "two", "model gone"):
+            self.assertIn(text, report.final_answer)
+
+    def test_a_rejected_whole_answer_says_why(self):
+        rejected = json.dumps({"passed": False, "feedback": "The total is missing."})
+        good = json.dumps({"passed": True, "feedback": "OK"})
+        replies = [_plan("First", "Second"), reply("one"), reply(good), reply("two"), reply(good), reply("Both."), reply(rejected)]
+        report = self._run_engine(replies)
+        self.assertEqual(report.status, "partial")
+        self.assertTrue(report.final_answer.startswith("Both."))
+        self.assertIn("The total is missing.", report.final_answer)
+
+    def test_memory_problems_are_reported_and_do_not_stop_the_run(self):
+        def broken(*_args, **_kwargs):
+            raise RuntimeError("database is locked")
+
+        memory = SimpleNamespace(build_context_for_goal=broken, episodic=SimpleNamespace(record_episode=broken))
+        with redirect_stderr(io.StringIO()) as shown:
+            report = self._run_engine([_plan("Say hi"), reply("hi")], memory=memory, use_llm_verify=False)
+        self.assertEqual((report.status, report.final_answer), ("completed", "hi"))
+        self.assertEqual(shown.getvalue().count("database is locked"), 2)
+
     def test_cli_tools_command(self):
         buf = io.StringIO()
         with redirect_stdout(buf):
@@ -194,6 +261,28 @@ class AgentLoopTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         names = {t["name"] for t in json.loads(buf.getvalue())}
         self.assertEqual(names, {"safe_math", "current_time", "system_snapshot"})
+
+
+class StepPromptTest(unittest.TestCase):
+    def messages_for(self, **step):
+        seen = []
+
+        def complete(request, **_options):
+            seen.append(json.loads(json.dumps(request.messages)))
+            return reply(tool="current_time") if len(seen) == 1 else reply("done")
+
+        engine = ExecutionEngine(SimpleNamespace(complete=complete))
+        engine.execute_step(PlanStep(id="s", title="t", instruction="i", expected_output="o", **step), goal="g")
+        return seen
+
+    def test_tools_are_never_described_as_unnecessary(self):
+        self.assertNotIn("Suggested", self.messages_for()[0][1]["content"])
+        self.assertIn("safe_math", self.messages_for(suggested_tools=["safe_math"])[0][1]["content"])
+
+    def test_tool_results_are_marked_as_data(self):
+        result = self.messages_for()[1][-1]
+        self.assertEqual(result["role"], "tool")
+        self.assertIn(UNTRUSTED_RESULT_NOTE, result["content"])
 
 
 if __name__ == "__main__":

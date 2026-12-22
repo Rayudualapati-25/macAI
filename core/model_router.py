@@ -12,12 +12,13 @@ strategies can be evaluated scientifically.
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, dataclass, field
-from typing import Any, Iterator
+from dataclasses import asdict, dataclass, field, replace
+from typing import Any, Iterator, Protocol
 
 from core.model_manager import (
     InferenceResult,
     ModelManager,
+    OllamaRequestError,
     OllamaUnavailableError,
     StreamChunk,
     load_config,
@@ -147,6 +148,12 @@ class RoutedResponse:
         }
 
 
+class Completer(Protocol):
+    """Answers a request: the router itself, or a wrapper that can stop it or measures it."""
+
+    def complete(self, req: TaskRequest, /) -> RoutedResponse: ...
+
+
 class ModelRouter:
     """Hardware-aware, explainable local router over ModelManager + MetricsStore."""
 
@@ -229,12 +236,10 @@ class ModelRouter:
             if f"{cand}:latest" in installed_set:
                 return primary, f"{cand}:latest", idx > 0
 
-        if installed_names:
-            for name in installed_names:
-                is_embed = "embed" in name.lower()
-                if (tier == "embed" and is_embed) or (tier != "embed" and not is_embed):
-                    return primary, name, True
-            return primary, installed_names[0], True
+        # A chat model must never stand in for a missing embedding model: its vectors are not comparable.
+        for name in installed_names:
+            if ("embed" in name.lower()) == (tier == "embed"):
+                return primary, name, True
         return primary, primary, False
 
     def route(
@@ -288,12 +293,12 @@ class ModelRouter:
         if installed_models is None:
             try:
                 installed_models = [m.name for m in self.manager.list_models()]
-            except OllamaUnavailableError:
+            except (OllamaUnavailableError, OllamaRequestError):
                 installed_models = None
         if loaded_models is None:
             try:
                 loaded_models = [m.name for m in self.manager.running_models()]
-            except OllamaUnavailableError:
+            except (OllamaUnavailableError, OllamaRequestError):
                 loaded_models = []
         if hardware is None:
             warn_gb = float(self.config.get("hardware", {}).get("memory_pressure_warn_free_gb", 10.0))
@@ -334,6 +339,15 @@ class ModelRouter:
         )
 
     def complete(self, req: TaskRequest, *, log_metrics: bool = True) -> RoutedResponse:
+        first = self._complete_once(req, log_metrics=log_metrics)
+        if not first.decision.think or first.result.content.strip() or first.result.tool_calls:
+            return first
+        # A model sometimes writes its whole answer as thinking and leaves the reply empty.
+        second = self._complete_once(replace(req, require_thinking=False), log_metrics=log_metrics)
+        seconds = first.result.wall_seconds + second.result.wall_seconds
+        return replace(second, result=replace(second.result, wall_seconds=seconds))
+
+    def _complete_once(self, req: TaskRequest, *, log_metrics: bool) -> RoutedResponse:
         decision = self.route(req)
         messages = req.normalized_messages()
         try:

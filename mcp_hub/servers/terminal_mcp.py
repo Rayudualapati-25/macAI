@@ -10,13 +10,14 @@ _ROOT = Path(__file__).resolve().parent.parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from core.git import DIFF, STATUS, git_command
 from mcp_hub.servers.common import find_binary, project_root
 
 # Explicit command registry: name -> (binary, fixed_args, allow_extra_safe_args)
 ALLOWLIST: dict[str, tuple[str, list[str], bool]] = {
-    "git_status": ("git", ["status", "--short"], False),
+    "git_status": ("git", [*STATUS, "--short"], False),
     "git_log": ("git", ["log", "-n", "15", "--oneline"], False),
-    "git_diff_stat": ("git", ["diff", "--stat"], False),
+    "git_diff_stat": ("git", [*DIFF, "--stat"], False),
     "git_branch": ("git", ["branch", "-a"], False),
     "ollama_list": ("ollama", ["list"], False),
     "ollama_ps": ("ollama", ["ps"], False),
@@ -45,7 +46,7 @@ def terminal_run(command_name: str, timeout_seconds: int = 15) -> dict[str, Any]
         return {"ok": False, "command_name": command_name, "error": f"Binary '{binary}' not found."}
     timeout = max(1, min(int(timeout_seconds), 30))
     proc = subprocess.run(
-        [resolved, *fixed_args],
+        git_command(*fixed_args) if binary == "git" else [resolved, *fixed_args],
         cwd=str(project_root()),
         capture_output=True,
         text=True,
@@ -65,7 +66,7 @@ def terminal_run(command_name: str, timeout_seconds: int = 15) -> dict[str, Any]
 def _build_server():
     from mcp.server.fastmcp import FastMCP
 
-    mcp = FastMCP("terminal_mcp")
+    mcp = FastMCP("terminal_mcp", log_level="WARNING")
 
     @mcp.tool()
     def list_allowed_commands() -> list[dict[str, str]]:

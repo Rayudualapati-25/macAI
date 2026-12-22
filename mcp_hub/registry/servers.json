@@ -1,12 +1,14 @@
 {
   "version": "1.0",
-  "description": "Native Phase 3 MCP servers built from scratch with the official MCP Python SDK.",
+  "description": "Native MCP servers built with the official MCP Python SDK.",
   "servers": {
     "filesystem_mcp": {
       "enabled": true,
       "transport": "stdio",
       "command": "${ROOT}/.venv/bin/python",
-      "args": ["${ROOT}/mcp_hub/servers/filesystem_mcp.py"],
+      "args": [
+        "${ROOT}/mcp_hub/servers/filesystem_mcp.py"
+      ],
       "env": {
         "PERSONAL_AI_ROOT": "${ROOT}"
       },
@@ -16,7 +18,9 @@
       "enabled": true,
       "transport": "stdio",
       "command": "${ROOT}/.venv/bin/python",
-      "args": ["${ROOT}/mcp_hub/servers/terminal_mcp.py"],
+      "args": [
+        "${ROOT}/mcp_hub/servers/terminal_mcp.py"
+      ],
       "env": {
         "PERSONAL_AI_ROOT": "${ROOT}"
       },
@@ -26,7 +30,9 @@
       "enabled": true,
       "transport": "stdio",
       "command": "${ROOT}/.venv/bin/python",
-      "args": ["${ROOT}/mcp_hub/servers/python_mcp.py"],
+      "args": [
+        "${ROOT}/mcp_hub/servers/python_mcp.py"
+      ],
       "env": {
         "PERSONAL_AI_ROOT": "${ROOT}"
       },
@@ -36,7 +42,9 @@
       "enabled": true,
       "transport": "stdio",
       "command": "${ROOT}/.venv/bin/python",
-      "args": ["${ROOT}/mcp_hub/servers/research_mcp.py"],
+      "args": [
+        "${ROOT}/mcp_hub/servers/research_mcp.py"
+      ],
       "env": {
         "PERSONAL_AI_ROOT": "${ROOT}"
       },
@@ -46,7 +54,9 @@
       "enabled": true,
       "transport": "stdio",
       "command": "${ROOT}/.venv/bin/python",
-      "args": ["${ROOT}/mcp_hub/servers/macos_mcp.py"],
+      "args": [
+        "${ROOT}/mcp_hub/servers/macos_mcp.py"
+      ],
       "env": {
         "PERSONAL_AI_ROOT": "${ROOT}"
       },
@@ -56,7 +66,9 @@
       "enabled": true,
       "transport": "stdio",
       "command": "${ROOT}/.venv/bin/python",
-      "args": ["${ROOT}/mcp_hub/servers/memory_mcp.py"],
+      "args": [
+        "${ROOT}/mcp_hub/servers/memory_mcp.py"
+      ],
       "env": {
         "PERSONAL_AI_ROOT": "${ROOT}"
       },
@@ -66,11 +78,73 @@
       "enabled": true,
       "transport": "stdio",
       "command": "${ROOT}/.venv/bin/python",
-      "args": ["${ROOT}/mcp_hub/servers/scheduler_mcp.py"],
+      "args": [
+        "${ROOT}/mcp_hub/servers/scheduler_mcp.py"
+      ],
       "env": {
         "PERSONAL_AI_ROOT": "${ROOT}"
       },
       "description": "Create and monitor local macOS launchd scheduled tasks, workflows, and filesystem events."
+    },
+    "git_mcp": {
+      "enabled": true,
+      "transport": "stdio",
+      "command": "${ROOT}/.venv/bin/python",
+      "args": [
+        "${ROOT}/mcp_hub/servers/git_mcp.py"
+      ],
+      "env": {
+        "PERSONAL_AI_ROOT": "${ROOT}"
+      },
+      "description": "Read status, history and changes of your git repositories."
+    },
+    "document_mcp": {
+      "enabled": true,
+      "transport": "stdio",
+      "command": "${ROOT}/.venv/bin/python",
+      "args": [
+        "${ROOT}/mcp_hub/servers/document_mcp.py"
+      ],
+      "env": {
+        "PERSONAL_AI_ROOT": "${ROOT}"
+      },
+      "description": "Read PDFs, notes, LaTeX and CSV files in knowledge/, and compile LaTeX."
+    },
+    "browser_mcp": {
+      "enabled": true,
+      "transport": "stdio",
+      "command": "${ROOT}/.venv/bin/python",
+      "args": [
+        "${ROOT}/mcp_hub/servers/browser_mcp.py"
+      ],
+      "env": {
+        "PERSONAL_AI_ROOT": "${ROOT}"
+      },
+      "description": "Fetch the text of one public https page."
+    },
+    "hardware_mcp": {
+      "enabled": true,
+      "transport": "stdio",
+      "command": "${ROOT}/.venv/bin/python",
+      "args": [
+        "${ROOT}/mcp_hub/servers/hardware_mcp.py"
+      ],
+      "env": {
+        "PERSONAL_AI_ROOT": "${ROOT}"
+      },
+      "description": "Memory, disk, load and loaded models."
+    },
+    "experiment_mcp": {
+      "enabled": true,
+      "transport": "stdio",
+      "command": "${ROOT}/.venv/bin/python",
+      "args": [
+        "${ROOT}/mcp_hub/servers/experiment_mcp.py"
+      ],
+      "env": {
+        "PERSONAL_AI_ROOT": "${ROOT}"
+      },
+      "description": "Run and compare evaluations of local models."
     }
   }
 }

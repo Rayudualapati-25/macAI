@@ -2,11 +2,7 @@
 from __future__ import annotations
 
 import ast
-import os
-import subprocess
 import sys
-import tempfile
-import time
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +11,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from mcp_hub.servers.common import project_root
+from security.sandbox import run_python
 
 BLOCKED_IMPORTS = {
     "subprocess",
@@ -78,7 +75,7 @@ def python_check_syntax(code: str) -> dict[str, Any]:
 
 
 def python_run_experiment(code: str, timeout_seconds: int = 10) -> dict[str, Any]:
-    """Execute audited Python code inside an isolated temp sandbox subprocess."""
+    """Run Python in the macOS sandbox. The audit first gives a clear message for the obvious cases."""
     violations = audit_python_code(code)
     if violations:
         return {
@@ -89,55 +86,25 @@ def python_run_experiment(code: str, timeout_seconds: int = 10) -> dict[str, Any
             "stderr": "",
         }
 
-    timeout = max(1, min(int(timeout_seconds), 30))
-    sandbox_root = project_root() / "experiments" / "sandbox"
-    sandbox_root.mkdir(parents=True, exist_ok=True)
-
-    # Minimal clean environment (no user secrets/tokens forwarded)
-    clean_env = {
-        "PATH": "/usr/bin:/bin",
-        "PYTHONIOENCODING": "utf-8",
-        "PYTHONDONTWRITEBYTECODE": "1",
+    result = run_python(
+        code,
+        work_root=project_root() / "experiments" / "sandbox",
+        timeout_seconds=max(1, min(int(timeout_seconds), 30)),
+    )
+    return {
+        "ok": result.ok,
+        "blocked": False,
+        "returncode": result.returncode,
+        "duration_seconds": result.seconds,
+        "stdout": result.stdout,
+        "stderr": result.stderr,
     }
-
-    t0 = time.perf_counter()
-    with tempfile.TemporaryDirectory(dir=sandbox_root, prefix="run-") as workdir:
-        script = Path(workdir) / "experiment.py"
-        script.write_text(code, encoding="utf-8")
-        try:
-            proc = subprocess.run(
-                [sys.executable, "-I", str(script)],
-                cwd=workdir,
-                env=clean_env,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                shell=False,
-                check=False,
-            )
-            return {
-                "ok": proc.returncode == 0,
-                "blocked": False,
-                "returncode": proc.returncode,
-                "duration_seconds": round(time.perf_counter() - t0, 3),
-                "stdout": proc.stdout[:12_000],
-                "stderr": proc.stderr[:4_000],
-            }
-        except subprocess.TimeoutExpired:
-            return {
-                "ok": False,
-                "blocked": False,
-                "returncode": -1,
-                "duration_seconds": round(time.perf_counter() - t0, 3),
-                "stdout": "",
-                "stderr": f"Experiment timed out after {timeout}s.",
-            }
 
 
 def _build_server():
     from mcp.server.fastmcp import FastMCP
 
-    mcp = FastMCP("python_mcp")
+    mcp = FastMCP("python_mcp", log_level="WARNING")
 
     @mcp.tool()
     def check_python_code(code: str) -> dict[str, Any]:

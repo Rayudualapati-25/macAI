@@ -2,11 +2,13 @@ import io
 import json
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
 from core.model_manager import (
     ModelManager,
+    OllamaRequestError,
     encode_image_b64,
     extract_json,
     split_thinking,
@@ -33,6 +35,12 @@ class ModelManagerTest(unittest.TestCase):
         self.assertEqual(parsed["tier"], "main")
         with self.assertRaises(ValueError):
             extract_json("not json at all")
+
+    def test_a_slow_answer_is_not_reported_as_a_missing_server(self):
+        manager = ModelManager(base_url="http://127.0.0.1:11434")
+        with patch("urllib.request.urlopen", side_effect=TimeoutError("timed out")):
+            with self.assertRaisesRegex(OllamaRequestError, "within 7 seconds"):
+                manager._request_json("/api/chat", {"model": "m"}, timeout=7)
 
     def test_chat_payload_and_response_parsing(self):
         mgr = ModelManager(base_url="http://127.0.0.1:11434")
@@ -109,6 +117,30 @@ class ModelManagerTest(unittest.TestCase):
             img.write_bytes(b"\x89PNG\r\n\x1a\n")
             encoded = encode_image_b64(img)
             self.assertTrue(len(encoded) > 0)
+
+    def _http_error(self, status, body):
+        return urllib.error.HTTPError("http://127.0.0.1:11434/api/chat", status, "error", {}, io.BytesIO(body))
+
+    def test_refused_request_keeps_ollamas_own_message(self):
+        mgr = ModelManager()
+        error = self._http_error(404, b'{"error":"model \'nope\' not found"}')
+        with patch("urllib.request.urlopen", side_effect=error), self.assertRaises(OllamaRequestError) as caught:
+            mgr.chat("nope", [{"role": "user", "content": "hi"}])
+        self.assertIn("model 'nope' not found", str(caught.exception))
+
+    def test_think_is_left_out_for_models_without_it(self):
+        answer = io.BytesIO(b'{"message": {"content": "hi"}}')
+        error = self._http_error(400, b'{"error":"\\"llama\\" does not support thinking"}')
+        with patch("urllib.request.urlopen", side_effect=[error, answer]) as urlopen:
+            result = ModelManager().chat("llama", [{"role": "user", "content": "x"}], think=True)
+        self.assertEqual(result.content, "hi")
+        first, second = (json.loads(call.args[0].data) for call in urlopen.call_args_list)
+        self.assertIn("think", first)
+        self.assertNotIn("think", second)
+
+    def test_a_broken_server_counts_as_offline(self):
+        with patch("urllib.request.urlopen", side_effect=self._http_error(500, b"oops")):
+            self.assertFalse(ModelManager().health())
 
 
 if __name__ == "__main__":

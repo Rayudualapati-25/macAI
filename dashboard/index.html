@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Personal AI</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <h1>Personal AI</h1>
+    <nav aria-label="Sections">
+      <a href="#ask">Ask</a>
+      <a href="#today">Today</a>
+      <a href="#evaluations">Evaluations</a>
+      <a href="#system">System</a>
+    </nav>
+    <p class="status" id="model-status" role="status"></p>
+  </header>
+
+  <main>
+    <p class="problem" id="problem" role="alert" hidden></p>
+    <section class="approvals" id="approvals" aria-label="Waiting for your answer" aria-live="polite"></section>
+
+    <section data-view="ask" hidden>
+      <form class="card" id="ask-form">
+        <fieldset class="modes">
+          <legend class="hidden">What to start</legend>
+          <label><input type="radio" name="mode" value="goal" checked><span>Task</span></label>
+          <label><input type="radio" name="mode" value="literature"><span>Literature report</span></label>
+        </fieldset>
+        <fieldset data-mode="goal">
+          <label for="goal">What should your agents do?</label>
+          <textarea id="goal" rows="3" maxlength="4000" required></textarea>
+          <div class="row">
+            <label>Agent <select id="agent"><option value="">Choose for me</option></select></label>
+            <label class="check"><input type="checkbox" id="review" checked> Check each result (slower)</label>
+          </div>
+        </fieldset>
+        <fieldset data-mode="literature" hidden disabled>
+          <label for="topic">Topic</label>
+          <input id="topic" type="text" maxlength="200" required>
+          <p class="hint">Searches arXiv, compares the abstracts and saves a cited note with a .bib file.</p>
+          <div class="row">
+            <label>Papers <input id="papers" type="number" min="1" max="15" value="8"></label>
+            <label>Order <select id="sort"><option value="relevance">Most relevant</option><option value="recent">Newest</option></select></label>
+          </div>
+        </fieldset>
+        <button class="primary" type="submit">Start</button>
+      </form>
+      <article class="card" id="run" aria-live="polite" hidden></article>
+      <section class="card">
+        <h2>Recent runs</h2>
+        <ul class="runs" id="runs"></ul>
+      </section>
+    </section>
+
+    <section data-view="today" hidden>
+      <section class="card">
+        <h2>Deadlines</h2>
+        <ul class="deadlines" id="deadlines"></ul>
+        <p class="hint" id="deadline-state" role="status"></p>
+        <form class="row" id="deadline-form">
+          <label>Title <input id="deadline-title" type="text" maxlength="200" required></label>
+          <label>Due <input id="deadline-due" type="date" required></label>
+          <button type="submit">Add deadline</button>
+        </form>
+      </section>
+      <section class="card">
+        <div class="heading">
+          <h2>Daily brief</h2>
+          <button id="write-brief" type="button">Write today's brief</button>
+        </div>
+        <p class="hint" id="brief-state" role="status"></p>
+        <div class="text" id="brief"></div>
+      </section>
+    </section>
+
+    <section data-view="evaluations" hidden>
+      <form class="card" id="evaluation-form">
+        <h2>Test a model</h2>
+        <p class="hint">Runs a fixed set of small tasks and checks every answer with code. Repeats even out luck.</p>
+        <div class="row">
+          <label>Model <select id="evaluation-model"><option value="">Main model</option></select></label>
+          <label>Repeats <select id="trials"><option>1</option><option>3</option><option>5</option></select></label>
+          <label>Thinking <select id="think"><option value="">Default</option><option value="on">On</option><option value="off">Off</option></select></label>
+          <button class="primary" type="submit">Run</button>
+        </div>
+        <p class="hint" id="evaluation-state" role="status"></p>
+      </form>
+      <section class="card">
+        <h2>Tasks passed</h2>
+        <p class="hint" id="chart-note"></p>
+        <div id="chart"></div>
+      </section>
+      <section class="card">
+        <div class="heading">
+          <h2>All evaluations</h2>
+          <button id="compare" type="button" disabled>Compare two</button>
+        </div>
+        <div class="scroll" id="evaluation-table"></div>
+        <div id="comparison" aria-live="polite"></div>
+      </section>
+      <section class="card" id="evaluation" aria-live="polite" hidden></section>
+    </section>
+
+    <section data-view="system" hidden>
+      <div class="tiles" id="tiles"></div>
+      <section class="card"><h2>Models</h2><div class="scroll" id="models"></div></section>
+      <section class="card"><h2>Scheduled jobs</h2><div class="scroll" id="jobs"></div></section>
+      <section class="card">
+        <h2>What each agent may use</h2>
+        <p class="hint">Tools marked "asks first" wait for your answer. Change this in config/permissions.json.</p>
+        <div id="agents"></div>
+      </section>
+      <section class="card">
+        <h2>Tool use</h2>
+        <p class="hint">The last 100 times an agent used a tool or was refused.</p>
+        <div class="scroll" id="audit"></div>
+      </section>
+    </section>
+  </main>
+</body>
+</html>

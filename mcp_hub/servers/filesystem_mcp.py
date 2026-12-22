@@ -13,9 +13,10 @@ from mcp_hub.servers.common import project_root, safe_resolve
 
 READABLE_EXTS = {
     ".md", ".txt", ".json", ".yaml", ".yml", ".py", ".sh", ".csv",
-    ".tex", ".bib", ".env", ".toml", ".ini", ".html", ".css", ".js",
+    ".tex", ".bib", ".toml", ".ini", ".html", ".css", ".js",
 }
-WRITABLE_SUBDIRS = ("knowledge", "experiments", "evaluations", "monitoring")
+# Not evaluations/ or monitoring/: an agent must not edit its own tests or run records.
+WRITABLE_SUBDIRS = ("knowledge", "experiments")
 SKIP_DIRS = {".venv", ".git", "__pycache__", ".DS_Store"}
 MAX_READ_BYTES = 256_000
 MAX_WRITE_BYTES = 512_000
@@ -85,8 +86,8 @@ def fs_search_text(query: str, subpath: str = "", limit: int = 20) -> list[dict[
     for path in sorted(base.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in READABLE_EXTS:
             continue
-        rel_parts = path.relative_to(root).parts
-        if any(p in SKIP_DIRS for p in rel_parts):
+        real = path.resolve()
+        if not real.is_relative_to(root) or any(p in SKIP_DIRS for p in real.relative_to(root).parts):
             continue
         if path.stat().st_size > MAX_READ_BYTES * 2:
             continue
@@ -139,7 +140,7 @@ def fs_edit_file(rel_path: str, target: str, replacement: str) -> dict[str, Any]
 def _build_server():
     from mcp.server.fastmcp import FastMCP
 
-    mcp = FastMCP("filesystem_mcp")
+    mcp = FastMCP("filesystem_mcp", log_level="WARNING")
 
     @mcp.tool()
     def list_directory(subpath: str = "", max_depth: int = 2) -> list[str]:
@@ -158,7 +159,7 @@ def _build_server():
 
     @mcp.tool()
     def write_file(rel_path: str, content: str, overwrite: bool = False) -> dict[str, Any]:
-        """Create or overwrite a file strictly inside knowledge/, experiments/, evaluations/, or monitoring/."""
+        """Create or overwrite a file inside knowledge/ or experiments/."""
         return fs_write_file(rel_path=rel_path, content=content, overwrite=overwrite)
 
     @mcp.tool()

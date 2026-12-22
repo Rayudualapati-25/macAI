@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+from core.errors import NotFoundError
 from core.telemetry import project_root
 
 
@@ -32,6 +33,14 @@ def _load() -> list[Deadline]:
         raise ValueError(f"{path.name} is damaged: {exc}") from exc
 
 
+def _save(deadlines: list[Deadline]) -> None:
+    path = _path()
+    temp = path.with_suffix(".tmp")
+    rows = [{"title": d.title, "due": d.due.isoformat()} for d in deadlines]
+    temp.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
+    temp.replace(path)
+
+
 def add_deadline(title: str, due: str, *, today: date | None = None) -> Deadline:
     if not title.strip():
         raise ValueError("A deadline needs a title.")
@@ -42,12 +51,20 @@ def add_deadline(title: str, due: str, *, today: date | None = None) -> Deadline
     if parsed < (today or date.today()):
         raise ValueError(f"{due} is already past.")
     new = Deadline(" ".join(title.split()), parsed)
-    rows = [{"title": d.title, "due": d.due.isoformat()} for d in [*_load(), new]]
-    path = _path()
-    temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
-    temp.replace(path)
+    known = _load()
+    if new not in known:
+        _save([*known, new])
     return new
+
+
+def remove_deadline(title: str, due: str) -> Deadline:
+    wanted = (" ".join(title.split()).casefold(), due)
+    known = _load()
+    found = [d for d in known if (d.title.casefold(), d.due.isoformat()) == wanted]
+    if not found:
+        raise NotFoundError(f"There is no deadline '{title}' on {due}.")
+    _save([d for d in known if d not in found])
+    return found[0]
 
 
 def upcoming_deadlines(today: date, window_days: int) -> list[Deadline]:

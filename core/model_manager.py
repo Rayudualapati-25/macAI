@@ -126,6 +126,18 @@ class OllamaUnavailableError(RuntimeError):
     """Raised when the local Ollama server cannot be reached."""
 
 
+class OllamaRequestError(RuntimeError):
+    """Raised when Ollama is running but refuses a request, for example for a model that is not installed."""
+
+
+def _error_message(error: urllib.error.HTTPError) -> str:
+    text = error.read().decode("utf-8", errors="replace").strip()
+    try:
+        return str(json.loads(text)["error"])
+    except (ValueError, KeyError, TypeError):
+        return text[:300] or str(error)
+
+
 class ModelManager:
     """Direct local Ollama runtime manager for Apple Silicon."""
 
@@ -146,11 +158,22 @@ class ModelManager:
             method="POST" if data is not None else "GET",
         )
 
-    def _request_json(self, path: str, body: dict[str, Any] | None = None, timeout: int | None = None) -> dict[str, Any]:
-        req = self._build_request(path, body)
+    def _open(self, path: str, body: dict[str, Any] | None, timeout: int) -> Any:
+        """Send a request. Models without a thinking mode refuse `think`, so it is then left out."""
         try:
-            with urllib.request.urlopen(req, timeout=timeout or self.timeout) as resp:
+            return urllib.request.urlopen(self._build_request(path, body), timeout=timeout)
+        except urllib.error.HTTPError as exc:
+            message = _error_message(exc)
+            if body and "think" in body and "does not support thinking" in message:
+                return self._open(path, {k: v for k, v in body.items() if k != "think"}, timeout)
+            raise OllamaRequestError(f"Ollama refused the request: {message}") from exc
+
+    def _request_json(self, path: str, body: dict[str, Any] | None = None, timeout: int | None = None) -> dict[str, Any]:
+        try:
+            with self._open(path, body, timeout or self.timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
+        except TimeoutError as exc:
+            raise OllamaRequestError(f"The model did not answer within {timeout or self.timeout} seconds.") from exc
         except (OSError, urllib.error.URLError) as exc:
             raise OllamaUnavailableError(
                 f"Cannot reach local Ollama at {self.base_url} ({exc}). Start it with `ollama serve`."
@@ -160,7 +183,7 @@ class ModelManager:
         try:
             self._request_json("/api/tags", timeout=timeout)
             return True
-        except OllamaUnavailableError:
+        except (OllamaUnavailableError, OllamaRequestError):
             return False
 
     def list_models(self) -> list[ModelInfo]:
@@ -300,7 +323,6 @@ class ModelManager:
             response_format=response_format,
             keep_alive=keep_alive,
         )
-        req = self._build_request("/api/chat", body)
         t0 = time.perf_counter()
         ttft: float | None = None
         content_parts: list[str] = []
@@ -309,7 +331,7 @@ class ModelManager:
         final_meta: dict[str, Any] = {}
 
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with self._open("/api/chat", body, self.timeout) as resp:
                 for raw_line in resp:
                     line = raw_line.decode("utf-8", errors="replace").strip()
                     if not line:
@@ -330,6 +352,8 @@ class ModelManager:
                         final_meta = event
                         break
                     yield StreamChunk(delta=delta, thinking_delta=t_delta, done=False)
+        except TimeoutError as exc:
+            raise OllamaRequestError(f"The model sent nothing for {self.timeout} seconds.") from exc
         except (OSError, urllib.error.URLError) as exc:
             raise OllamaUnavailableError(
                 f"Streaming from Ollama at {self.base_url} failed ({exc})."
